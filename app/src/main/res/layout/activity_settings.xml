@@ -278,6 +278,70 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="动态范围"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:layout_marginBottom="10dp" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/seg_dr_limited"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/sl_settings_chip"
+                            android:text="有限"
+                            android:textColor="@color/sl_settings_chip_text"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:layout_marginEnd="4dp"
+                            android:clickable="true" />
+                        <TextView
+                            android:id="@+id/seg_dr_full"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/sl_settings_chip"
+                            android:text="全部"
+                            android:textColor="@color/sl_settings_chip_text"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:layout_marginStart="4dp"
+                            android:clickable="true" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="亮色分离降噪"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp" />
+                    <Switch
+                        android:id="@+id/switch_nr_lab"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:thumbTint="@color/white"
+                        android:trackTint="@drawable/sl_switch_track" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:layout_marginTop="12dp">

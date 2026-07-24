@@ -34,7 +34,9 @@ object DemosaicEngine {
         cropHeight: Int,
         rotation: Int,
         highBitDepth: Boolean,
-        useLinear: Boolean
+        useLinear: Boolean,
+        useNRLab: Boolean,
+        useFullDynamicRange: Boolean
     )
 
     fun processFromBuffer(
@@ -55,7 +57,9 @@ object DemosaicEngine {
         cropRect: android.graphics.Rect? = null,
         rotation: Int = 0,
         highBitDepth: Boolean = false,
-        useLinear: Boolean = false
+        useLinear: Boolean = false,
+        useNRLab: Boolean = false,
+        useFullDynamicRange: Boolean = false
     ): Bitmap {
         val cRect = cropRect ?: android.graphics.Rect(0, 0, width, height)
         val left = (cRect.left.coerceIn(0, width - 2) / 2) * 2
@@ -99,7 +103,7 @@ object DemosaicEngine {
                 bayerPattern, blackLevel, whiteLevel,
                 lscStrength,
                 left, top, rawCropW, rawCropH, rotation,
-                highBitDepth, useLinear
+                highBitDepth, useLinear, useNRLab, useFullDynamicRange
             )
             outputBuffer.rewind()
             bitmap.copyPixelsFromBuffer(outputBuffer)

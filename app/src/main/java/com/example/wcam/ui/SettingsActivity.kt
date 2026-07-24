@@ -88,6 +88,15 @@ class SettingsActivity : AppCompatActivity() {
         binding.segEncodingLinear.setOnClickListener { saveEncodingMode("Linear") }
         binding.segEncodingGamma.setOnClickListener { saveEncodingMode("Gamma") }
 
+        // Dynamic Range
+        binding.segDrLimited.setOnClickListener { saveDynamicRange("Limited") }
+        binding.segDrFull.setOnClickListener { saveDynamicRange("Full") }
+
+        // Lab Noise Reduction Switch
+        binding.switchNrLab.setOnCheckedChangeListener { _, isChecked ->
+            preferenceManager.saveBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, isChecked)
+        }
+
         // Watermark
         binding.segWmNone.setOnClickListener { selectWmMode("None") }
         binding.segWmInternal.setOnClickListener { selectWmMode("Internal") }
@@ -375,6 +384,12 @@ class SettingsActivity : AppCompatActivity() {
         val encodingMode = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma")
         updateEncodingModeUI(encodingMode)
 
+        val dynamicRange = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited")
+        updateDynamicRangeUI(dynamicRange)
+
+        // Lab Noise Reduction
+        binding.switchNrLab.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, false)
+
         // Watermark
         selectWmMode(preferenceManager.getString("wm_mode", "None"))
         binding.chipWmTime.isSelected = preferenceManager.getBoolean("wm_show_time", true)
@@ -447,6 +462,16 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateEncodingModeUI(mode: String) {
         binding.segEncodingLinear.isSelected = (mode == "Linear")
         binding.segEncodingGamma.isSelected = (mode == "Gamma")
+    }
+
+    private fun saveDynamicRange(mode: String) {
+        preferenceManager.saveString(PreferenceManager.KEY_DYNAMIC_RANGE, mode)
+        updateDynamicRangeUI(mode)
+    }
+
+    private fun updateDynamicRangeUI(mode: String) {
+        binding.segDrLimited.isSelected = (mode == "Limited")
+        binding.segDrFull.isSelected = (mode == "Full")
     }
 
     private fun selectAlgoInGrid(grid: GridLayout, name: String) {

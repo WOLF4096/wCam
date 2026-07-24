@@ -18,7 +18,7 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
         jfloatArray shadingMapArray, jint smWidth, jint smHeight,
         jint bayerPattern, jint blackLevel, jint whiteLevel, jfloat lscStrength,
         jint cropLeft, jint cropTop, jint cropWidth, jint cropHeight, jint rotation,
-        jboolean highBitDepth, jboolean useLinear) {
+        jboolean highBitDepth, jboolean useLinear, jboolean useNRLab, jboolean useFullDynamicRange) {
 
     init_lut();
     uint8_t* rawData = (uint8_t*)env->GetDirectBufferAddress(buffer);
@@ -65,9 +65,31 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
     p.maxDistSq = p.opticalCenterX * p.opticalCenterX + p.opticalCenterY * p.opticalCenterY;
     p.highBitDepth = highBitDepth;
     p.useLinear = useLinear;
+    p.useNRLab = useNRLab;
+    p.useFullDynamicRange = useFullDynamicRange;
 
     float diff = (float)(whiteLevel - blackLevel);
     p.normFactor = (diff > 0) ? (1.0f / diff) : 1.0f;
+
+    // --- Full Dynamic Range scaling (Capture only) ---
+    if (useFullDynamicRange) {
+        float globalPeak = 1.0f;
+        int skip = 8; // Downsample for speed
+        for (int y = 0; y < height; y += skip) {
+            for (int x = 0; x < width; x += skip) {
+                float val = get_raw(p, x, y);
+                int c = get_channel_type(x, y, p.bayerPattern);
+                float valWB = val * wb[c];
+                if (valWB > globalPeak) globalPeak = valWB;
+            }
+        }
+        // Safety margin for CCM boost (approximate)
+        globalPeak *= 1.2f;
+        if (globalPeak > 1.0f) {
+            p.normFactor *= (1.0f / globalPeak);
+            LOGD("Full Dynamic Range enabled. Detected peak: %.2f, Scaling factor: %.4f", globalPeak, 1.0f/globalPeak);
+        }
+    }
 
     p.hasCombinedCCM = false;
     if (ccm != nullptr && (ccm[0] != 0.0f || ccm[4] != 0.0f)) {

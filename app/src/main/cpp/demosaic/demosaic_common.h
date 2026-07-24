@@ -38,6 +38,8 @@ struct DemosaicParams {
     float maxDistSq;
     bool highBitDepth;
     bool useLinear;
+    bool useNRLab;
+    bool useFullDynamicRange;
 };
 
 extern float gamma_lut[1024];

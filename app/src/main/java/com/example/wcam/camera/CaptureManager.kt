@@ -288,6 +288,8 @@ class CaptureManager(
         try {
             val demosaicStart = System.currentTimeMillis()
             val useLinear = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear"
+            val useNRLab = preferenceManager.getBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, false)
+            val useFullDR = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited") == "Full"
 
             // 8-bit Bitmap for JPEG
             var bitmap8: Bitmap? = null
@@ -299,7 +301,9 @@ class CaptureManager(
                     task.metadata.bayerPattern, task.metadata.blackLevel, task.metadata.whiteLevel, task.metadata.lscStrength,
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = false,
-                    useLinear = useLinear
+                    useLinear = useLinear,
+                    useNRLab = useNRLab,
+                    useFullDynamicRange = useFullDR
                 )
             }
 
@@ -313,7 +317,9 @@ class CaptureManager(
                     task.metadata.bayerPattern, task.metadata.blackLevel, task.metadata.whiteLevel, task.metadata.lscStrength,
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = true,
-                    useLinear = useLinear
+                    useLinear = useLinear,
+                    useNRLab = useNRLab,
+                    useFullDynamicRange = useFullDR
                 )
             }
             Log.d("CaptureTimer", "[$wallTime] Demosaic finished in ${System.currentTimeMillis() - demosaicStart}ms")
