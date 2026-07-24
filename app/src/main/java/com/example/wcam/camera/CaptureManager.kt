@@ -222,7 +222,15 @@ class CaptureManager(
     }
 
     private fun prepareCaptureTask(image: Image, result: TotalCaptureResult, chars: CameraCharacteristics, format: String, timestamp: Long): CaptureTask {
-        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
+        var iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
+        
+        // --- 核心修复：应用数字增益 (Post RAW Sensitivity Boost) ---
+        // 只有应用了此增益，照片亮度才能与 ISP 生成的预览流对齐
+        val boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
+        if (boost != 100) {
+            iso = (iso * (boost / 100f)).toInt()
+        }
+
         val lscStrength = config?.getFloat("lsc_strength", 1.30f) ?: 1.30f
         val currentLsc = lscStrength * (if (iso <= 100) 1.0f else if (iso >= 3200) 0.5f else 1.0f - ((iso - 100).toFloat() / 3100f * 0.5f))
         
