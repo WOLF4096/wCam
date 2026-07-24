@@ -40,6 +40,7 @@ struct DemosaicParams {
     bool useLinear;
     bool useNRLab;
     bool useFullDynamicRange;
+    float highlightRecoveryThreshold;
 };
 
 extern float gamma_lut[1024];
@@ -157,8 +158,9 @@ inline uint32_t rgb_to_pixel_8bit(float r, float g, float b, const DemosaicParam
 
     // --- Highlight Recovery (Channel Stealing) ---
     float inputPeak = std::max({r, g, b});
-    if (inputPeak > 0.85f) {
-        float blend = std::min(1.0f, (inputPeak - 0.85f) / 0.15f);
+    float thresh = p.highlightRecoveryThreshold;
+    if (inputPeak > thresh) {
+        float blend = std::min(1.0f, (inputPeak - thresh) / (thresh * 0.2f + 1e-6f));
         blend = blend * blend; // Smooth transition
         r = r * (1.0f - blend) + inputPeak * blend;
         g = g * (1.0f - blend) + inputPeak * blend;
@@ -202,8 +204,9 @@ inline uint64_t rgb_to_pixel_16bit(float r, float g, float b, const DemosaicPara
 
     // --- Highlight Recovery (Channel Stealing) ---
     float inputPeak = std::max({r, g, b});
-    if (inputPeak > 0.85f) {
-        float blend = std::min(1.0f, (inputPeak - 0.85f) / 0.15f);
+    float thresh = p.highlightRecoveryThreshold;
+    if (inputPeak > thresh) {
+        float blend = std::min(1.0f, (inputPeak - thresh) / (thresh * 0.2f + 1e-6f));
         blend = blend * blend; // Smooth transition
         r = r * (1.0f - blend) + inputPeak * blend;
         g = g * (1.0f - blend) + inputPeak * blend;

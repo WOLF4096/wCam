@@ -70,6 +70,7 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
 
     float diff = (float)(whiteLevel - blackLevel);
     p.normFactor = (diff > 0) ? (1.0f / diff) : 1.0f;
+    p.highlightRecoveryThreshold = 0.85f;
 
     // --- Full Dynamic Range scaling (Capture only) ---
     if (useFullDynamicRange) {
@@ -86,8 +87,10 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
         // Safety margin for CCM boost (approximate)
         globalPeak *= 1.2f;
         if (globalPeak > 1.0f) {
-            p.normFactor *= (1.0f / globalPeak);
-            LOGD("Full Dynamic Range enabled. Detected peak: %.2f, Scaling factor: %.4f", globalPeak, 1.0f/globalPeak);
+            float scalingFactor = (1.0f / globalPeak);
+            p.normFactor *= scalingFactor;
+            p.highlightRecoveryThreshold = 0.85f * scalingFactor;
+            LOGD("Full Dynamic Range enabled. Peak: %.2f, New Thresh: %.4f", globalPeak, p.highlightRecoveryThreshold);
         }
     }
 
