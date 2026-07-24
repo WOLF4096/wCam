@@ -44,6 +44,7 @@ class CameraCoordinator(
         fun onReadyToResumePreview()
         fun onError(message: String)
         fun getPreviewTexture(): TextureView
+        fun getPreviewSurfaceTexture(): android.graphics.SurfaceTexture?
         fun getCountdownTextView(): TextView?
         
         // Auto Capture UI callbacks
@@ -205,7 +206,7 @@ class CameraCoordinator(
         val raw = cameraManager.rawImageReader ?: return
         val handler = backgroundHandler ?: return
         val characteristics = activeCharacteristics ?: return
-        val texture = listener.getPreviewTexture().surfaceTexture ?: return
+        val texture = listener.getPreviewSurfaceTexture() ?: return
 
         try {
             captureSession?.close()

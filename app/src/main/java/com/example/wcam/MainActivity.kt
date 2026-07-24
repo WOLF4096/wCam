@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity(),
     private lateinit var lensController: LensController
     private lateinit var aspectController: AspectRatioController
     private lateinit var galleryController: GalleryController
+    private var previewGlRenderer: PreviewGlRenderer? = null
 
     private var locationManager: LocationManager? = null
     private var lastLocation: Location? = null
@@ -320,6 +321,10 @@ class MainActivity : AppCompatActivity(),
                 if (!viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(true)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
+                    
+                    // Update GL Renderer for mode change
+                    previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                    
                     coordinator.closeCamera(); openCamera()
                 }
             }
@@ -327,6 +332,10 @@ class MainActivity : AppCompatActivity(),
                 if (viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(false)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, false)
+                    
+                    // Update GL Renderer for mode change
+                    previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                    
                     coordinator.closeCamera(); openCamera()
                 }
             }
@@ -368,6 +377,9 @@ class MainActivity : AppCompatActivity(),
         
         // 关键修复：返回时重新加载设置，确保获取到最新的镜头 ID 和模式
         loadSettings()
+        
+        // Update GL Renderer for potential mode changes
+        previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
         
         coordinator.start() 
         startLocationUpdates()
@@ -686,6 +698,8 @@ class MainActivity : AppCompatActivity(),
     }
     override fun onTimerPanelDismissed() {
         updateTimerButtonHighlight()
+        // Check if encoding mode changed and update renderer
+        previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
     }
     override fun onGridToggle() { viewModel.setGridVisible(!viewModel.isGridVisible.value); preferenceManager.saveBoolean(PreferenceManager.KEY_GRID_VISIBLE, viewModel.isGridVisible.value) }
     override fun onResolutionClick(view: View) { if (viewModel.isPhotoMode.value) aspectController.showPhotoRatioPopup(view) else showVideoParamsPopup(view) }
@@ -786,6 +800,9 @@ class MainActivity : AppCompatActivity(),
     }
     override fun onError(message: String) { showToast(message) }
     override fun getPreviewTexture(): TextureView = binding.cameraPreview
+    override fun getPreviewSurfaceTexture(): SurfaceTexture? {
+        return previewGlRenderer?.getCameraSurfaceTexture() ?: binding.cameraPreview.surfaceTexture
+    }
     override fun getCountdownTextView(): TextView? = binding.tvCountdownOverlay
 
     // State getters for Coordinator
@@ -1008,14 +1025,23 @@ class MainActivity : AppCompatActivity(),
     private val surfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { 
             Log.d("PerfLog", "onSurfaceTextureAvailable")
+            
+            // Initialize GL Renderer to intercept and process preview stream
+            previewGlRenderer = PreviewGlRenderer().apply {
+                init(android.view.Surface(t), w, h)
+                setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+            }
+            
             coordinator.createPreviewSession() 
         }
         override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
-            // FIX: DO NOT pass w, h (View size) as Stream size.
-            // Use last known stream size to re-calculate transform.
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
-        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean = true
+        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+            previewGlRenderer?.release()
+            previewGlRenderer = null
+            return true
+        }
         override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
     }
 
