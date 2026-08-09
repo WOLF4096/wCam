@@ -51,6 +51,100 @@ class CaptureProcessor(
         return rawMediaStore.saveRawImage(image, chars, result, exifOrientation, location, wallTime)
     }
 
+    /**
+     * Save a hardware-direct JPEG bitmap with rotation, watermark, and crop already applied.
+     * The bitmap is already in its final form; this method handles MediaStore insertion,
+     * EXIF writing, and compression.
+     */
+    fun saveDirectJpeg(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        timestamp: Long,
+        quality: Int,
+        characteristics: CameraCharacteristics?,
+        captureResult: TotalCaptureResult?,
+        location: android.location.Location? = null,
+        wmConfig: WatermarkProcessor.WatermarkConfig? = null
+    ): Uri {
+        val folderName = config.getString("default_storage_folder", "wCam")
+        
+        // Apply rotation (JPEG from ISP already has correct orientation in EXIF,
+        // but we rotate the bitmap for consistent watermark placement)
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val rotatedBitmap = if (rotationDegrees != 0) {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } else {
+            bitmap
+        }
+        
+        // Apply watermark
+        val finalBitmap = if (wmConfig != null && wmConfig.type != "None") {
+            WatermarkProcessor().applyWatermark(rotatedBitmap, wmConfig, characteristics, captureResult, 0, config)
+        } else {
+            rotatedBitmap
+        }
+
+        val fileName = this.createPhotoDisplayName(timestamp, "jpg")
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + folderName + "/")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            } else {
+                val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), folderName)
+                if (!folder.exists()) folder.mkdirs()
+                val file = File(folder, fileName)
+                put(MediaStore.Images.Media.DATA, file.absolutePath)
+            }
+        }
+
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Failed to create MediaStore entry")
+
+        contentResolver.openOutputStream(uri)?.use { os ->
+            finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, os)
+            os.flush()
+        } ?: throw IOException("Failed to open output stream")
+
+        try {
+            contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                writeExifMetadata(exif, characteristics, captureResult, isWideGamut = false)
+                
+                exif.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, finalBitmap.width.toString())
+                exif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, finalBitmap.height.toString())
+                exif.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, finalBitmap.width.toString())
+                exif.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, finalBitmap.height.toString())
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                
+                if (preferenceManager.getBoolean("save_location", true)) {
+                    location?.let { exif.setGpsInfo(it) }
+                }
+                
+                exif.saveAttributes()
+            }
+        } catch (e: Exception) {
+            FileLogger.e("CaptureProcessor", "Failed to write EXIF", e)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, publishValues, null, null)
+        } else {
+            val path = values.getAsString(MediaStore.Images.Media.DATA)
+            if (path != null) {
+                MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("image/jpeg"), null)
+            }
+        }
+        
+        if (finalBitmap != rotatedBitmap) finalBitmap.recycle()
+        if (rotatedBitmap != bitmap) rotatedBitmap.recycle()
+        return uri
+    }
+
     fun saveJpegBitmap(
         bitmap: Bitmap, 
         rotationDegrees: Int, 
@@ -76,7 +170,7 @@ class CaptureProcessor(
             rotatedBitmap
         }
 
-        val fileName = createPhotoDisplayName(timestamp, "jpg")
+        val fileName = this.createPhotoDisplayName(timestamp, "jpg")
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -164,7 +258,7 @@ class CaptureProcessor(
             rotatedBitmap
         }
 
-        val fileName = createPhotoDisplayName(timestamp, "heic")
+        val fileName = this.createPhotoDisplayName(timestamp, "heic")
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/heic")

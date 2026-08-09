@@ -84,6 +84,12 @@ class SettingsActivity : AppCompatActivity() {
             preferenceManager.saveBoolean(PreferenceManager.KEY_HISTOGRAM_VISIBLE, isChecked)
         }
 
+        // Direct JPEG Switch
+        binding.switchDirectJpeg.setOnCheckedChangeListener { _, isChecked ->
+            val mode = if (isChecked) "Direct" else "Demosaic"
+            preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, mode)
+        }
+
         // Encoding Mode
         binding.segEncodingLinear.setOnClickListener { saveEncodingMode("Linear") }
         binding.segEncodingGamma.setOnClickListener { saveEncodingMode("Gamma") }
@@ -365,6 +371,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.seekbarQuality.progress = quality
         binding.tvQualityVal.text = "${quality}%"
 
+        // Load JPEG Source Mode
+        val jpegSource = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+        binding.switchDirectJpeg.isChecked = jpegSource == "Direct"
+
         // Location
         binding.switchLocation.isChecked = preferenceManager.getBoolean("save_location", true)
 
@@ -508,12 +518,35 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun updateVisibilityByFormats(formats: Set<String>) {
         val hasJpgOrHeif = formats.contains("JPG") || formats.contains("HEIF")
+        val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+        
         binding.layoutImageQuality.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutLocation.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
+        // Show JPEG source toggle only when JPG is selected and NOT in Direct mode
+        binding.layoutDirectJpeg.visibility = if (formats.contains("JPG") && !isDirectMode) View.VISIBLE else View.GONE
 
-        val isRawOnly = formats.size == 1 && formats.contains("RAW")
-        binding.cardAlgo.visibility = if (isRawOnly) View.GONE else View.VISIBLE
-        binding.cardWatermark.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+        if (isDirectMode) {
+            // Direct JPG mode: only show histogram + watermark
+            // Hide processing card's content (demosaic, encoding, DR, NR) but keep histogram
+            binding.layoutAlgoContent.visibility = View.GONE
+            binding.cardAlgo.visibility = View.VISIBLE  // card stays for histogram
+            binding.cardWatermark.visibility = View.VISIBLE
+            // Disable format chips (JPG is forced)
+            binding.chipRaw.isEnabled = false
+            binding.chipRaw.alpha = 0.4f
+            binding.chipHeif.isEnabled = false
+            binding.chipHeif.alpha = 0.4f
+        } else {
+            binding.layoutAlgoContent.visibility = View.VISIBLE
+            binding.chipRaw.isEnabled = true
+            binding.chipRaw.alpha = 1.0f
+            binding.chipHeif.isEnabled = true
+            binding.chipHeif.alpha = 1.0f
+            
+            val isRawOnly = formats.size == 1 && formats.contains("RAW")
+            binding.cardAlgo.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+            binding.cardWatermark.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

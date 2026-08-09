@@ -169,7 +169,8 @@ class CameraCoordinator(
         
         val handler = backgroundHandler ?: return
         // Re-configure readers to match the current lens's capabilities
-        cameraManager.configureImageReaders(characteristics, handler)
+        val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+        cameraManager.configureImageReaders(characteristics, handler, isDirectMode)
         
         listener.onCameraOpened(characteristics)
         createPreviewSession()
@@ -189,6 +190,10 @@ class CameraCoordinator(
         captureManager?.onRawImageAvailable(image)
     }
 
+    override fun onJpegImageAvailable(image: Image) {
+        captureManager?.onJpegImageAvailable(image)
+    }
+
     // CaptureSessionManager.SessionListener implementation
     override fun onSessionConfigured(session: CameraCaptureSession) {
         captureSession = session
@@ -203,7 +208,7 @@ class CameraCoordinator(
         val startTime = System.currentTimeMillis()
         Log.d("PerfLog", "createPreviewSession started")
         val cam = cameraDevice ?: return
-        val raw = cameraManager.rawImageReader ?: return
+        val raw = cameraManager.rawImageReader  // nullable: null in Direct JPG mode
         val handler = backgroundHandler ?: return
         val characteristics = activeCharacteristics ?: return
         val texture = listener.getPreviewSurfaceTexture() ?: return
@@ -295,13 +300,23 @@ class CameraCoordinator(
                 null
             }
 
+            val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+            val jpegSurf = cameraManager.jpegImageReader?.surface
+            val surfaces = mutableListOf<Surface>(surf)
+            // Only add RAW surface in normal mode; Direct mode skips RAW entirely
+            if (!isDirectMode) {
+                raw?.surface?.let { surfaces.add(it) }
+            }
+            jpegSurf?.let { surfaces.add(it) }
+
             sessionManager.createSession(
                 cam,
-                listOf(surf, raw.surface),
+                surfaces,
                 effectivePhysicalId,
                 previewRequestBuilder!!.build(),
                 handler,
-                raw.surface
+                // Only pass RAW surface as special OutputConfig in normal mode
+                if (!isDirectMode) raw?.surface else null
             )
             Log.d("PerfLog", "createPreviewSession call finished, took ${System.currentTimeMillis() - startTime}ms")
         } catch (e: Exception) {

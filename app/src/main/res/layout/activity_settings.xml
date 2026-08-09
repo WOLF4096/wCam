@@ -134,6 +134,27 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/layout_direct_jpeg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="10dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="相机直出JPG (跳过解拜耳)"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_direct_jpeg"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:thumbTint="@color/white"
+                        android:trackTint="@drawable/sl_switch_track" />
+                </LinearLayout>
+                <LinearLayout
                     android:id="@+id/layout_location"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -165,6 +186,13 @@
                 android:orientation="vertical"
                 android:padding="14dp"
                 android:layout_marginBottom="12dp">
+
+                <LinearLayout
+                    android:id="@+id/layout_algo_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -339,7 +367,10 @@
                         android:trackTint="@drawable/sl_switch_track" />
                 </LinearLayout>
 
+                </LinearLayout>
+
                 <LinearLayout
+                    android:id="@+id/layout_histogram"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"

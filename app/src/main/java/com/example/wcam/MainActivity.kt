@@ -98,7 +98,7 @@ class MainActivity : AppCompatActivity(),
 
     private val cameraModes = listOf(
         "RAW拍摄",
-        "JPG直出\n(开发中)",
+        "JPG直出",
         "高速连拍\n(开发中)",
         "RAW录制\n(开发中)",
         "视频录制\n(开发中)",
@@ -318,15 +318,14 @@ class MainActivity : AppCompatActivity(),
 
         when (index) {
             0 -> { // RAW拍摄
+                preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
                 if (!viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(true)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
-                    
-                    // Update GL Renderer for mode change
-                    previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
-                    
-                    coordinator.closeCamera(); openCamera()
                 }
+                // Always reopen to reconfigure ImageReaders when switching modes
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
             }
             4 -> { // 视频录制
                 if (viewModel.isPhotoMode.value) {
@@ -339,8 +338,15 @@ class MainActivity : AppCompatActivity(),
                     coordinator.closeCamera(); openCamera()
                 }
             }
-            else -> {
-                // Placeholder
+            1 -> { // JPG直出
+                preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Direct")
+                preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                if (!viewModel.isPhotoMode.value) {
+                    viewModel.setPhotoMode(true)
+                    preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
+                }
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
             }
         }
         currentModeIndex = index

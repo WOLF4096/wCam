@@ -39,6 +39,7 @@ class PreferenceManager(context: Context) {
         const val KEY_ENCODING_MODE = "settings_encoding_mode" // "Linear" or "Gamma"
         const val KEY_DYNAMIC_RANGE = "settings_dynamic_range" // "Limited" or "Full"
         const val KEY_NR_LAB_ENABLED = "settings_nr_lab_enabled"
+        const val KEY_JPEG_SOURCE = "settings_jpeg_source" // "Demosaic" or "Direct"
 
         // Manual Param Keys
         const val KEY_PARAM_EV_AUTO = "param_ev_auto"

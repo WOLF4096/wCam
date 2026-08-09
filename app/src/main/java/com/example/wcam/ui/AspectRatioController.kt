@@ -89,7 +89,11 @@ class AspectRatioController(
             val algo = fullAlgo.split('：', ':')[0].trim()
             
             val formatInfo = when (format) {
-                "JPG" -> "JPG $quality%"
+                "JPG" -> {
+                    val jpegSrc = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                    val directTag = if (jpegSrc == "Direct") "直出" else ""
+                    "JPG $directTag ${quality}%".trim()
+                }
                 "JPG + RAW" -> "JPG $quality% + RAW"
                 "RAW" -> "RAW"
                 else -> format
