@@ -170,7 +170,8 @@ class CameraCoordinator(
         val handler = backgroundHandler ?: return
         // Re-configure readers to match the current lens's capabilities
         val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
-        cameraManager.configureImageReaders(characteristics, handler, isDirectMode)
+        val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+        cameraManager.configureImageReaders(characteristics, handler, isDirectMode, isBurst)
         
         listener.onCameraOpened(characteristics)
         createPreviewSession()
@@ -415,36 +416,36 @@ class CameraCoordinator(
     }
 
     private fun executeCaptureAction() {
-        val cam = cameraDevice
-        val session = captureSession
-        val surf = previewSurface
-        val handler = backgroundHandler
+        val cam = cameraDevice ?: run { coordinatorCaptureLock = false; return }
+        val session = captureSession ?: run { coordinatorCaptureLock = false; return }
+        val surf = previewSurface ?: run { coordinatorCaptureLock = false; return }
+        val handler = backgroundHandler ?: run { coordinatorCaptureLock = false; return }
+        val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
 
-        if (cam == null || session == null || surf == null || handler == null) {
-            coordinatorCaptureLock = false
-            return
-        }
-        
         if (viewModel.currentFlashMode.value == FlashMode.SINGLE) {
-            // Manual flash pulse logic:
-            // 1. Turn on Flash (using TORCH)
-            previewRequestBuilder?.let { builder ->
-                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-                // 关键：不修改 AE_MODE，保持当前预览或手动的曝光状态
-                try {
-                    session.setRepeatingRequest(builder.build(), null, handler)
-                } catch (e: Exception) {
-                    Log.e("CameraCoordinator", "Failed to start flash pulse", e)
-                }
-            }
-
-            // 2. Wait 10ms and capture
+            previewRequestBuilder?.let { b -> b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                try { session.setRepeatingRequest(b.build(), null, handler) } catch (e: Exception) {} }
             handler.postDelayed({
-                captureManager?.capturePhoto(cam, session, surf)
+                if (isBurst) captureManager?.startContinuousBurst(cam, session, surf)
+                else captureManager?.capturePhoto(cam, session, surf)
             }, 10)
         } else {
-            captureManager?.capturePhoto(cam, session, surf)
+            if (isBurst) captureManager?.startContinuousBurst(cam, session, surf)
+            else captureManager?.capturePhoto(cam, session, surf)
         }
+    }
+
+    /** Start burst immediately (bypasses countdown, for hold-to-burst) */
+    fun startBurst() {
+        if (isCaptureInProgress() || coordinatorCaptureLock) return
+        coordinatorCaptureLock = true
+        executeCaptureAction()
+    }
+
+    /** Stop burst (called on shutter release) */
+    fun stopBurst() {
+        captureManager?.stopContinuousBurst(captureSession, previewRequestBuilder, backgroundHandler)
+        coordinatorCaptureLock = false
     }
 
     fun triggerFocus(x: Float, y: Float, textureView: TextureView, callback: CameraCaptureSession.CaptureCallback) {

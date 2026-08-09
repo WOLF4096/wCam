@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity(),
     private val cameraModes = listOf(
         "RAW拍摄",
         "JPG直出",
-        "高速连拍\n(开发中)",
+        "高速连拍",
         "RAW录制\n(开发中)",
         "视频录制\n(开发中)",
         "高速视频\n(开发中)"
@@ -319,6 +319,7 @@ class MainActivity : AppCompatActivity(),
         when (index) {
             0 -> { // RAW拍摄
                 preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
                 if (!viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(true)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
@@ -341,6 +342,24 @@ class MainActivity : AppCompatActivity(),
             1 -> { // JPG直出
                 preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Direct")
                 preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                if (!viewModel.isPhotoMode.value) {
+                    viewModel.setPhotoMode(true)
+                    preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
+                }
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
+            }
+            2 -> { // 高速连拍
+                val burstFormat = preferenceManager.getString(PreferenceManager.KEY_BURST_FORMAT, "JPG")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, true)
+                if (burstFormat == "RAW") {
+                    preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                    preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "RAW")
+                } else {
+                    preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Direct")
+                    preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                }
                 if (!viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(true)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
@@ -482,7 +501,22 @@ class MainActivity : AppCompatActivity(),
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
 
-        binding.bottomActionBar.btnShutter.setOnClickListener { coordinator.capturePhoto() }
+        // Burst: hold to start, release to stop. Non-burst: single tap
+        var isShutterHeld = false
+        binding.bottomActionBar.btnShutter.setOnTouchListener { _, event ->
+            if (preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)) {
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { isShutterHeld = true; coordinator.startBurst(); true }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (isShutterHeld) { isShutterHeld = false; coordinator.stopBurst() }; true
+                    }
+                    else -> true
+                }
+            } else false
+        }
+        binding.bottomActionBar.btnShutter.setOnClickListener {
+            if (!preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)) coordinator.capturePhoto()
+        }
         binding.bottomActionBar.btnModePanel.setOnClickListener { 
             uiController.showModePanel(it, cameraModes, currentModeIndex)
         }

@@ -81,47 +81,45 @@ class CameraManager(
         }
     }
 
-    fun configureImageReaders(characteristics: CameraCharacteristics, backgroundHandler: Handler, isDirectJpegMode: Boolean = false): Boolean {
+    fun configureImageReaders(characteristics: CameraCharacteristics, backgroundHandler: Handler, isDirectJpegMode: Boolean = false, isBurstMode: Boolean = false): Boolean {
         val streamMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return false
         
-        // Configure JPEG ImageReader (always needed for both preview and capture)
-        val jpegSizes = streamMap.getOutputSizes(ImageFormat.JPEG)
-        val largestJpegSize = jpegSizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        val largestRawSize = streamMap.getOutputSizes(ImageFormat.RAW_SENSOR)
-            ?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val largestRawSize = streamMap.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height.toLong() }
         val rawWidth = largestRawSize?.width ?: 4080
         val rawHeight = largestRawSize?.height ?: 3072
+        val burstFormat = if (isBurstMode) "RAW" else "" // placeholder, caller overrides via skip mechanism
+
+        // JPEG ImageReader (skip if RAW-only burst)
+        val jpegSizes = streamMap.getOutputSizes(ImageFormat.JPEG)
+        val largestJpegSize = jpegSizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
         val jpegWidth = largestJpegSize?.width ?: rawWidth
         val jpegHeight = largestJpegSize?.height ?: rawHeight
+        val jpegMax = if (isBurstMode) 30 else 8
 
         if (jpegImageReader == null || jpegImageReader!!.width != jpegWidth || jpegImageReader!!.height != jpegHeight) {
             jpegImageReader?.close()
-            jpegImageReader = ImageReader.newInstance(jpegWidth, jpegHeight, ImageFormat.JPEG, 8)
+            jpegImageReader = ImageReader.newInstance(jpegWidth, jpegHeight, ImageFormat.JPEG, jpegMax)
         }
-
         jpegImageReader?.setOnImageAvailableListener({ reader ->
-            val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
-            listener.onJpegImageAvailable(image)
+            try { reader.acquireNextImage()?.let { listener.onJpegImageAvailable(it) } }
+            catch (e: IllegalStateException) { Log.w("CameraManager", "JPEG buffer full") }
         }, backgroundHandler)
 
-        // RAW ImageReader: skip in Direct JPG mode to save memory and avoid unnecessary processing
+        // RAW ImageReader
         if (!isDirectJpegMode) {
+            val rawMax = if (isBurstMode) 60 else 30
             if (rawImageReader == null || rawImageReader!!.width != rawWidth || rawImageReader!!.height != rawHeight) {
                 rawImageReader?.close()
-                rawImageReader = ImageReader.newInstance(rawWidth, rawHeight, ImageFormat.RAW_SENSOR, 30)
+                rawImageReader = ImageReader.newInstance(rawWidth, rawHeight, ImageFormat.RAW_SENSOR, rawMax)
             }
-            
             rawImageReader?.setOnImageAvailableListener({ reader ->
-                val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
-                listener.onRawImageAvailable(image)
+                try { reader.acquireNextImage()?.let { listener.onRawImageAvailable(it) } }
+                catch (e: IllegalStateException) { Log.w("CameraManager", "RAW buffer full") }
             }, backgroundHandler)
         } else {
-            // Release RAW reader in Direct mode
-            rawImageReader?.close()
-            rawImageReader = null
+            rawImageReader?.close(); rawImageReader = null
         }
-
         return true
     }
 }

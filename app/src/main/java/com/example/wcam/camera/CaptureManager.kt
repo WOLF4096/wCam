@@ -65,79 +65,83 @@ class CaptureManager(
     private val MAX_PENDING_TASKS = 12 // Increased for high-end devices with 16GB+ RAM
     private val pendingTaskCount = java.util.concurrent.atomic.AtomicInteger(0)
 
+    @Volatile
+    private var isContinuousBurstActive = false
+
+    /** Build a still-capture request from shared params (used by single & burst) */
+    private fun buildCaptureRequest(camera: CameraDevice, previewSurface: Surface?, tag: Long): CaptureRequest.Builder {
+        return camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+            if (!isDirectMode) cameraManager.rawImageReader?.surface?.let { addTarget(it) }
+            cameraManager.jpegImageReader?.surface?.let { addTarget(it) }
+            previewSurface?.let { addTarget(it) }
+            setTag(tag)
+            PhotoParamMapper.applyPhotoParamsToRequest(this,
+                listener.getPhotoParamState(), listener.getCameraCapabilities(),
+                listener.getPreviewAutoValues().iso, listener.getPreviewAutoValues().shutterNanos, false)
+            listener.getFlashMode().applyToRequest(this, isStillCapture = true)
+            val zoomRatio = listener.getZoomRatio()
+            val chars = listener.getActiveCameraCharacteristics()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio)
+            } else chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { rect ->
+                val cw = (rect.width() / zoomRatio).toInt(); val ch = (rect.height() / zoomRatio).toInt()
+                val l = (rect.width() - cw) / 2; val t = (rect.height() - ch) / 2
+                set(CaptureRequest.SCALER_CROP_REGION, Rect(l, t, l + cw, t + ch))
+            }
+            set(CaptureRequest.JPEG_ORIENTATION, CaptureOrientationCalculator.captureRotation(
+                listener.getSensorOrientation(), listener.getLensFacing(), listener.getDeviceRotationDegrees()).degrees)
+        }
+    }
+
     fun capturePhoto(camera: CameraDevice, session: CameraCaptureSession, previewSurface: Surface?) {
         if (isCaptureInProgress) return
-        if (pendingTaskCount.get() >= MAX_PENDING_TASKS) {
-            Log.w("CaptureManager", "Too many pending tasks, dropping capture request")
-            return
-        }
-        
-        val shutterNanos = calculateShutterNanos()
+        if (pendingTaskCount.get() >= MAX_PENDING_TASKS) { Log.w("CaptureManager", "Too many pending tasks"); return }
         isCaptureInProgress = true
-        listener.onCaptureStarted(shutterNanos)
+        listener.onCaptureStarted(calculateShutterNanos())
+        val tag = System.currentTimeMillis()
+        try {
+            val builder = buildCaptureRequest(camera, previewSurface, tag)
+            Log.d("CaptureTimer", "[$tag] Shutter pressed")
+            session.stopRepeating()
+            session.capture(builder.build(), stillCaptureCallback, backgroundHandler)
+        } catch (e: Exception) { FileLogger.e("CaptureManager", "Capture failed", e); finishWithError("拍照失败") }
+    }
 
-        val captureStartTime = System.currentTimeMillis()
-        
-        val captureAction = {
-            try {
-                val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                    // In Direct mode, only add JPEG surface; skip RAW entirely
-                    val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
-                    if (!isDirectMode) {
-                        cameraManager.rawImageReader?.surface?.let { addTarget(it) }
-                    }
-                    cameraManager.jpegImageReader?.surface?.let { addTarget(it) }
-                    previewSurface?.let { addTarget(it) }
-                    setTag(captureStartTime)
-                    
-                    PhotoParamMapper.applyPhotoParamsToRequest(
-                        builder = this,
-                        state = listener.getPhotoParamState(),
-                        capabilities = listener.getCameraCapabilities(),
-                        fallbackAutoIso = listener.getPreviewAutoValues().iso,
-                        fallbackAutoShutterNanos = listener.getPreviewAutoValues().shutterNanos,
-                        isStream = false
-                    )
-                    
-                    listener.getFlashMode().applyToRequest(this, isStillCapture = true)
-                    
-                    val zoomRatio = listener.getZoomRatio()
-                    val chars = listener.getActiveCameraCharacteristics()
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio)
-                    } else {
-                        chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { rect ->
-                            val cropW = (rect.width() / zoomRatio).toInt()
-                            val cropH = (rect.height() / zoomRatio).toInt()
-                            val left = (rect.width() - cropW) / 2
-                            val top = (rect.height() - cropH) / 2
-                            set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
-                        }
-                    }
+    /** Continuous burst via setRepeatingRequest (hold-to-burst) */
+    fun startContinuousBurst(camera: CameraDevice, session: CameraCaptureSession, previewSurface: Surface?) {
+        if (isCaptureInProgress) return
+        isCaptureInProgress = true
+        isContinuousBurstActive = true
+        try {
+            val builder = buildCaptureRequest(camera, previewSurface, System.currentTimeMillis())
+            Log.d("CaptureManager", "[BURST] Starting continuous burst")
+            session.stopRepeating()
+            session.setRepeatingRequest(builder.build(), burstRepeatingCallback, backgroundHandler)
+        } catch (e: Exception) { FileLogger.e("CaptureManager", "Burst start failed", e); finishWithError("连拍启动失败") }
+    }
 
-                    set(
-                        CaptureRequest.JPEG_ORIENTATION,
-                        CaptureOrientationCalculator.captureRotation(
-                            sensorOrientation = listener.getSensorOrientation(),
-                            lensFacing = listener.getLensFacing(),
-                            deviceRotationDegrees = listener.getDeviceRotationDegrees(),
-                        ).degrees
-                    )
-                }
-
-                val startTime = System.currentTimeMillis()
-                builder.setTag(startTime)
-                Log.d("CaptureTimer", "[$startTime] Shutter pressed, submitting request...")
-
-                session.stopRepeating()
-                session.capture(builder.build(), stillCaptureCallback, backgroundHandler)
-            } catch (e: Exception) {
-                FileLogger.e("CaptureManager", "Capture failed", e)
-                finishWithError("拍照失败")
-            }
+    /** Stop burst and restore preview */
+    fun stopContinuousBurst(session: CameraCaptureSession?, previewBuilder: CaptureRequest.Builder?, handler: Handler?) {
+        Log.d("CaptureManager", "[BURST] Stopping burst")
+        isContinuousBurstActive = false
+        isCaptureInProgress = false
+        if (session != null && previewBuilder != null && handler != null) {
+            try { session.setRepeatingRequest(previewBuilder.build(), null, handler) }
+            catch (e: Exception) { Log.e("CaptureManager", "Preview resume failed", e) }
         }
+    }
 
-        captureAction()
+    private val burstRepeatingCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val sensorTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L
+            pendingCaptureResults[sensorTimestamp] = result
+            captureStartTimeMap[sensorTimestamp] = request.tag as? Long ?: System.currentTimeMillis()
+            processPendingCaptures()
+        }
+        override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+            Log.e("CaptureManager", "Burst frame failed: ${failure.reason}")
+        }
     }
 
     private fun calculateShutterNanos(): Long {
@@ -222,8 +226,11 @@ class CaptureManager(
         val formats = formatString.split(",").filter { it.isNotEmpty() }.toSet()
         
         // 关键点：在分发任务给线程池的一瞬间，立即释放快门锁，让用户可以进行下一次拍摄
-        isCaptureInProgress = false
-        listener.onReadyToResumePreview()
+        // (skip during continuous burst — stopBurst handles it)
+        if (!isContinuousBurstActive) {
+            isCaptureInProgress = false
+            listener.onReadyToResumePreview()
+        }
         
         val task = prepareCaptureTask(image, result, chars, formatString, wallTime)
         
@@ -275,9 +282,11 @@ class CaptureManager(
             return
         }
         
-        // Release shutter lock immediately
-        isCaptureInProgress = false
-        listener.onReadyToResumePreview()
+        // Release shutter lock (skip during continuous burst — stopBurst handles it)
+        if (!isContinuousBurstActive) {
+            isCaptureInProgress = false
+            listener.onReadyToResumePreview()
+        }
         
         pendingTaskCount.incrementAndGet()
         captureExecutor.submit {
