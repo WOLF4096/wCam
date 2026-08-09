@@ -481,11 +481,12 @@ class CaptureProcessor(
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, subSec)
     }
 
+    private var burstSeq = 0L
+
     private fun createBurstDisplayName(timestampMillis: Long, extension: String): String {
-        val formatter = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-        val datePart = formatter.format(Date(timestampMillis))
-        val nanoPart = (System.nanoTime() % 1_000_000_000).toString().padStart(9, '0')
-        return "${datePart}_${nanoPart}.$extension"
+        val formatter = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
+        val seq = (++burstSeq).toString().padStart(4, '0')
+        return "${formatter.format(Date())}_$seq.$extension"
     }
 
     private fun createPhotoDisplayName(timestampMillis: Long, extension: String): String {

@@ -356,10 +356,8 @@ class CaptureManager(
                     algoName = algoDisplayName
                 )
                 
-                // Hardware JPEG already has orientation applied by ISP via JPEG_ORIENTATION
-                // So pass 0 to avoid double-rotation
-                val saveStart = System.currentTimeMillis()
                 val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                val saveStart = System.currentTimeMillis()
                 val uri = captureProcessor.saveDirectJpeg(
                     bitmap = bitmap,
                     rotationDegrees = 0,  // ISP already oriented the JPEG data
@@ -369,7 +367,7 @@ class CaptureManager(
                     captureResult = result,
                     location = listener.getLocation(),
                     wmConfig = wmConfig,
-                    useNanoTime = isBurst  // burst: nanosecond-precision filename to avoid collision
+                    useNanoTime = isBurst
                 )
                 Log.d("CaptureTimer", "[$wallTime] Direct JPEG save finished in ${System.currentTimeMillis() - saveStart}ms")
                 Log.d("CaptureTimer", "[$wallTime] TOTAL direct JPEG time: ${System.currentTimeMillis() - wallTime}ms")
