@@ -42,6 +42,7 @@ class PreferenceManager(context: Context) {
         const val KEY_JPEG_SOURCE = "settings_jpeg_source" // "Demosaic" or "Direct"
         const val KEY_BURST_FORMAT = "burst_format" // "JPG" or "RAW"
         const val KEY_BURST_ENABLED = "burst_enabled"
+        const val KEY_CURRENT_MODE = "current_mode_index"
 
         // Manual Param Keys
         const val KEY_PARAM_EV_AUTO = "param_ev_auto"

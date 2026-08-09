@@ -368,6 +368,7 @@ class MainActivity : AppCompatActivity(),
                 coordinator.closeCamera(); openCamera()
             }
         }
+        preferenceManager.saveInt(PreferenceManager.KEY_CURRENT_MODE, index)
         currentModeIndex = index
     }
 
@@ -560,8 +561,9 @@ class MainActivity : AppCompatActivity(),
         aspectController.setInitialCropScale(zoomScale)
         aspectController.setRatio(cropRatio)
         
-        // Initial mode index
-        currentModeIndex = if (viewModel.isPhotoMode.value) 0 else 4
+        // Initial mode index (restore from preference)
+        currentModeIndex = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+            .coerceIn(0, cameraModes.size - 1)
         binding.bottomActionBar.btnModePanel.text = cameraModes[currentModeIndex]
         
         lensController.refreshUi(currentLogicalCameraId, currentPhysicalCameraId)
