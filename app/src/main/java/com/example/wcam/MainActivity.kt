@@ -468,7 +468,11 @@ class MainActivity : AppCompatActivity(),
 
     private fun setupListeners() {
         // 强约束核心：监听预览框的任何尺寸变化（如返回、旋转、约束更新）
-        binding.cameraPreview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        binding.cameraPreview.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            // Fix: sync GL viewport when TextureView layout changes
+            if (v.width > 0 && v.height > 0) {
+                previewGlRenderer?.updateSurfaceSize(v.width, v.height)
+            }
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
 
@@ -618,14 +622,20 @@ class MainActivity : AppCompatActivity(),
         return (0 until steps).map { Math.exp(logMin + it * delta) }
     }
 
+    // Debounce guard for configureTransform to prevent race-condition flicker
+    private var pendingTransformRunnable: Runnable? = null
+
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val view = binding.cameraPreview
+        // Cancel any previously pending transform to prevent rapid-fire post() accumulation
+        pendingTransformRunnable?.let { view.removeCallbacks(it) }
+        
         // 关键：通过 post 确保在 ConstraintLayout 彻底完成布局 pass 后再取值
-        view.post {
+        val runnable = Runnable {
             val viewW = view.width.toFloat()
             val viewH = view.height.toFloat()
             
-            if (viewW <= 0f || viewH <= 0f) return@post
+            if (viewW <= 0f || viewH <= 0f) return@Runnable
 
             // 强约束：清除所有基础缩放，回归 Matrix 纯净态
             view.scaleX = 1.0f
@@ -665,6 +675,8 @@ class MainActivity : AppCompatActivity(),
             
             Log.d("VideoStreamDebug", "Matrix Enforced on Post: View(${viewW.toInt()}x${viewH.toInt()}) vs Stream(${viewWidth}x${viewHeight}), Scale(${scaleX}, ${scaleY})")
         }
+        pendingTransformRunnable = runnable
+        view.post(runnable)
     }
 
     private fun setupParamGestures() { refreshParamViews(viewModel.photoParamState.value) }
@@ -1035,6 +1047,8 @@ class MainActivity : AppCompatActivity(),
             coordinator.createPreviewSession() 
         }
         override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
+            // Fix: update GL renderer viewport when surface size changes (prevents random stretching)
+            previewGlRenderer?.updateSurfaceSize(w, h)
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
         override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {

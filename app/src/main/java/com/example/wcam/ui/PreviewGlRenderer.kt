@@ -17,7 +17,9 @@ class PreviewGlRenderer : SurfaceTexture.OnFrameAvailableListener {
     private var cameraSurfaceTexture: SurfaceTexture? = null
     private var cameraSurface: Surface? = null
     
+    @Volatile
     private var surfaceWidth = 0
+    @Volatile
     private var surfaceHeight = 0
     private var isLinear = false
     private val mSTMatrix = FloatArray(16)
@@ -115,6 +117,17 @@ class PreviewGlRenderer : SurfaceTexture.OnFrameAvailableListener {
         isLinear = linear
     }
 
+    /**
+     * Update the viewport dimensions when the output surface (TextureView) resizes.
+     * Must be called from any thread; the updated values are read via @Volatile in onFrameAvailable.
+     * This is the primary fix for random preview stretching caused by stale GL viewport.
+     */
+    fun updateSurfaceSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        surfaceWidth = width
+        surfaceHeight = height
+    }
+
     fun getCameraSurfaceTexture(): SurfaceTexture? = cameraSurfaceTexture
 
     override fun onFrameAvailable(surfaceTexture: SurfaceTexture?) {
@@ -124,7 +137,20 @@ class PreviewGlRenderer : SurfaceTexture.OnFrameAvailableListener {
         cameraSurfaceTexture?.updateTexImage()
         cameraSurfaceTexture?.getTransformMatrix(mSTMatrix)
         
-        GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        // Self-healing: if viewport dimensions are stale (zero), query from EGL surface
+        var vpW = surfaceWidth
+        var vpH = surfaceHeight
+        if (vpW <= 0 || vpH <= 0) {
+            val wArr = IntArray(1); val hArr = IntArray(1)
+            EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_WIDTH, wArr, 0)
+            EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_HEIGHT, hArr, 0)
+            vpW = wArr[0]; vpH = hArr[0]
+            if (vpW > 0 && vpH > 0) {
+                surfaceWidth = vpW; surfaceHeight = vpH
+            }
+        }
+        
+        GLES20.glViewport(0, 0, vpW, vpH)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(program)
         
