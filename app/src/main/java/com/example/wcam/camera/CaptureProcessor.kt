@@ -1,4 +1,4 @@
-package com.example.wcam.camera
+﻿package com.example.wcam.camera
 
 import android.content.ContentValues
 import android.graphics.Bitmap
@@ -64,7 +64,8 @@ class CaptureProcessor(
         characteristics: CameraCharacteristics?,
         captureResult: TotalCaptureResult?,
         location: android.location.Location? = null,
-        wmConfig: WatermarkProcessor.WatermarkConfig? = null
+        wmConfig: WatermarkProcessor.WatermarkConfig? = null,
+        useNanoTime: Boolean = false
     ): Uri {
         val folderName = config.getString("default_storage_folder", "wCam")
         
@@ -84,7 +85,7 @@ class CaptureProcessor(
             rotatedBitmap
         }
 
-        val fileName = this.createPhotoDisplayName(timestamp, "jpg")
+        val fileName = if (useNanoTime) createBurstDisplayName(timestamp, "jpg") else this.createPhotoDisplayName(timestamp, "jpg")
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -153,7 +154,8 @@ class CaptureProcessor(
         characteristics: CameraCharacteristics?,
         captureResult: TotalCaptureResult?,
         location: android.location.Location? = null,
-        wmConfig: WatermarkProcessor.WatermarkConfig? = null
+        wmConfig: WatermarkProcessor.WatermarkConfig? = null,
+        useNanoTime: Boolean = false
     ): Uri {
         val folderName = config.getString("default_storage_folder", "wCam")
         
@@ -241,7 +243,8 @@ class CaptureProcessor(
         characteristics: CameraCharacteristics?,
         captureResult: TotalCaptureResult?,
         location: android.location.Location? = null,
-        wmConfig: WatermarkProcessor.WatermarkConfig? = null
+        wmConfig: WatermarkProcessor.WatermarkConfig? = null,
+        useNanoTime: Boolean = false
     ): Uri {
         val folderName = config.getString("default_storage_folder", "wCam")
         
@@ -476,6 +479,13 @@ class CaptureProcessor(
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME, subSec)
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, subSec)
         exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, subSec)
+    }
+
+    private fun createBurstDisplayName(timestampMillis: Long, extension: String): String {
+        val formatter = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+        val datePart = formatter.format(Date(timestampMillis))
+        val nanoPart = (System.nanoTime() % 1_000_000_000).toString().padStart(9, '0')
+        return "${datePart}_${nanoPart}.$extension"
     }
 
     private fun createPhotoDisplayName(timestampMillis: Long, extension: String): String {
