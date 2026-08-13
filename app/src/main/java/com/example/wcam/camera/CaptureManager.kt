@@ -373,10 +373,9 @@ class CaptureManager(
                     deviceRotationDegrees = listener.getDeviceRotationDegrees(),
                 )
                 
-                // Decode from YUV implies we need to handle rotation manually if not done by ISP
-                // (In YUV path, we usually need to rotate the bitmap)
-                val needRotation = (format == 0x36 || format == android.graphics.ImageFormat.YUV_420_888)
-                val finalRotation = if (needRotation) rotation.degrees else 0
+                // Decoded Bitmaps (from JPEG or YUV) are NOT automatically rotated.
+                // We must apply the rotation calculated based on sensor and device orientation.
+                val finalRotation = rotation.degrees
 
                 // Apply watermark if configured
                 val wmMode = preferenceManager.getString("wm_mode", "None")

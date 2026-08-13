@@ -175,6 +175,28 @@
                         android:thumbTint="@color/white"
                         android:trackTint="@drawable/sl_switch_track" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_ois"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="10dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="光学防抖"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp" />
+                    <Switch
+                        android:id="@+id/switch_ois"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:thumbTint="@color/white"
+                        android:trackTint="@drawable/sl_switch_track" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 2. Algorithm Card -->
@@ -345,29 +367,6 @@
                             android:clickable="true" />
                     </LinearLayout>
                 </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/layout_ois"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:layout_marginTop="12dp">
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="光学防抖"
-                        android:textColor="@color/settings_text_main"
-                        android:textSize="13sp" />
-                    <Switch
-                        android:id="@+id/switch_ois"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:thumbTint="@color/white"
-                        android:trackTint="@drawable/sl_switch_track" />
-                </LinearLayout>
-
                 </LinearLayout>
 
                 <LinearLayout

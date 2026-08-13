@@ -88,6 +88,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchDirectJpeg.setOnCheckedChangeListener { _, isChecked ->
             val mode = if (isChecked) "Direct" else "Demosaic"
             preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, mode)
+            
+            // Refresh visibility when switching direct mode
+            val formatString = preferenceManager.getString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+            updateVisibilityByFormats(formatString.split(",").toSet())
         }
 
         // Encoding Mode
@@ -520,11 +524,15 @@ class SettingsActivity : AppCompatActivity() {
         val hasJpgOrHeif = formats.contains("JPG") || formats.contains("HEIF")
         val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
         val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+        val currentMode = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
         
         binding.layoutImageQuality.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutLocation.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutDirectJpeg.visibility = if (formats.contains("JPG") && !isDirectMode && !isBurst) View.VISIBLE else View.GONE
-        binding.layoutOis.visibility = if (formats.contains("RAW") || isDirectMode) View.VISIBLE else View.GONE
+        
+        // Show OIS switch for RAW, Direct mode, or when in RAW/Direct modes (0/1)
+        val showOis = formats.contains("RAW") || isDirectMode || currentMode == 0 || currentMode == 1
+        binding.layoutOis.visibility = if (showOis) View.VISIBLE else View.GONE
 
         if (isBurst) {
             // Burst mode: format selector (RAW/JPG) + quality + histogram + watermark
@@ -539,11 +547,14 @@ class SettingsActivity : AppCompatActivity() {
             binding.chipRaw.isEnabled = false; binding.chipRaw.alpha = 0.4f
             binding.chipHeif.isEnabled = false; binding.chipHeif.alpha = 0.4f
         } else {
-            binding.layoutAlgoContent.visibility = View.VISIBLE
+            val isRawOnly = formats.size == 1 && formats.contains("RAW")
+            binding.layoutAlgoContent.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+            
             binding.chipRaw.isEnabled = true; binding.chipRaw.alpha = 1.0f
             binding.chipHeif.isEnabled = true; binding.chipHeif.alpha = 1.0f
-            val isRawOnly = formats.size == 1 && formats.contains("RAW")
-            binding.cardAlgo.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+            
+            // Card remains visible if algo content is shown OR OIS is shown
+            binding.cardAlgo.visibility = if (binding.layoutAlgoContent.visibility == View.VISIBLE || showOis) View.VISIBLE else View.GONE
             binding.cardWatermark.visibility = if (isRawOnly) View.GONE else View.VISIBLE
         }
     }
