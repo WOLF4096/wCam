@@ -373,6 +373,11 @@ class CaptureManager(
                     deviceRotationDegrees = listener.getDeviceRotationDegrees(),
                 )
                 
+                // Decode from YUV implies we need to handle rotation manually if not done by ISP
+                // (In YUV path, we usually need to rotate the bitmap)
+                val needRotation = (format == 0x36 || format == android.graphics.ImageFormat.YUV_420_888)
+                val finalRotation = if (needRotation) rotation.degrees else 0
+
                 // Apply watermark if configured
                 val wmMode = preferenceManager.getString("wm_mode", "None")
                 val isDemosaicMode = preferenceManager.getBoolean("settings_algo_is_demosaic", true)
@@ -393,7 +398,7 @@ class CaptureManager(
                 val saveStart = System.currentTimeMillis()
                 val uri = captureProcessor.saveDirectJpeg(
                     bitmap = bitmap,
-                    rotationDegrees = 0,  // ISP already oriented the JPEG data
+                    rotationDegrees = finalRotation,
                     timestamp = wallTime,
                     quality = listener.getImageQuality(),
                     characteristics = chars,

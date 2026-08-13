@@ -347,6 +347,7 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/layout_ois"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"

@@ -524,6 +524,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.layoutImageQuality.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutLocation.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutDirectJpeg.visibility = if (formats.contains("JPG") && !isDirectMode && !isBurst) View.VISIBLE else View.GONE
+        binding.layoutOis.visibility = if (formats.contains("RAW") || isDirectMode) View.VISIBLE else View.GONE
 
         if (isBurst) {
             // Burst mode: format selector (RAW/JPG) + quality + histogram + watermark
