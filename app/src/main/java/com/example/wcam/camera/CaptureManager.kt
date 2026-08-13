@@ -91,6 +91,11 @@ class CaptureManager(
             }
             set(CaptureRequest.JPEG_ORIENTATION, CaptureOrientationCalculator.captureRotation(
                 listener.getSensorOrientation(), listener.getLensFacing(), listener.getDeviceRotationDegrees()).degrees)
+            
+            // Apply NOISE_REDUCTION_MODE_OFF as requested
+            set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
+            // Also turn off Edge Enhancement for a more "raw" look from YUV
+            set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
         }
     }
 
@@ -291,22 +296,37 @@ class CaptureManager(
         pendingTaskCount.incrementAndGet()
         captureExecutor.submit {
             try {
-                // Extract JPEG bytes from the Image
-                val buffer = image.planes[0].buffer
-                val jpegBytes = ByteArray(buffer.remaining())
-                buffer.get(jpegBytes)
+                val format = image.format
+                var bitmap: Bitmap? = null
                 
-                val startTime = System.currentTimeMillis()
-                Log.d("CaptureTimer", "[$wallTime] Direct JPEG path started, size=${jpegBytes.size} bytes")
-                
-                // Decode JPEG bytes to Bitmap for crop/watermark processing
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                if (format == android.graphics.ImageFormat.JPEG) {
+                    // Extract JPEG bytes from the Image
+                    val buffer = image.planes[0].buffer
+                    val jpegBytes = ByteArray(buffer.remaining())
+                    buffer.get(jpegBytes)
+                    
+                    val startTime = System.currentTimeMillis()
+                    Log.d("CaptureTimer", "[$wallTime] Direct JPEG path started, size=${jpegBytes.size} bytes")
+                    
+                    // Decode JPEG bytes to Bitmap for crop/watermark processing
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+                        ?: throw Exception("Failed to decode hardware JPEG")
+                    Log.d("CaptureTimer", "[$wallTime] JPEG decode finished in ${System.currentTimeMillis() - startTime}ms, size=${bitmap.width}x${bitmap.height}")
+                } else if (format == 0x36 || format == android.graphics.ImageFormat.YUV_420_888) {
+                    val startTime = System.currentTimeMillis()
+                    val formatName = if (format == 0x36) "P010 (10-bit)" else "YUV_420_888"
+                    Log.d("CaptureTimer", "[$wallTime] Direct YUV path started ($formatName)")
+                    
+                    bitmap = DemosaicEngine.yuvToBitmap(image)
+                    Log.d("CaptureTimer", "[$wallTime] YUV to Bitmap finished in ${System.currentTimeMillis() - startTime}ms")
+                } else {
+                    throw Exception("Unsupported Direct mode format: $format")
                 }
-                var bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
-                    ?: throw Exception("Failed to decode hardware JPEG")
-                
-                Log.d("CaptureTimer", "[$wallTime] JPEG decode finished in ${System.currentTimeMillis() - startTime}ms, size=${bitmap.width}x${bitmap.height}")
+
+                if (bitmap == null) throw Exception("Failed to obtain bitmap in Direct mode")
                 
                 // Apply crop (green frame) if configured
                 val cropRect = listener.getCurrentCropRect()

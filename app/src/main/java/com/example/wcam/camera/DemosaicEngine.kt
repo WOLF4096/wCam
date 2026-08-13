@@ -39,6 +39,14 @@ object DemosaicEngine {
         useFullDynamicRange: Boolean
     )
 
+    private external fun nativeYuvToBitmap(
+        yBuffer: ByteBuffer, yStride: Int,
+        uBuffer: ByteBuffer, uStride: Int,
+        vBuffer: ByteBuffer, vStride: Int,
+        width: Int, height: Int, format: Int,
+        outputBuffer: ByteBuffer
+    )
+
     fun processFromBuffer(
         buffer: ByteBuffer,
         width: Int,
@@ -112,6 +120,27 @@ object DemosaicEngine {
             throw e
         }
         
+        return bitmap
+    }
+
+    fun yuvToBitmap(image: Image): Bitmap {
+        val width = image.width
+        val height = image.height
+        val format = image.format
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val outputBuffer = ByteBuffer.allocateDirect(width * height * 4)
+        outputBuffer.order(java.nio.ByteOrder.nativeOrder())
+
+        val planes = image.planes
+        nativeYuvToBitmap(
+            planes[0].buffer, planes[0].rowStride,
+            planes[1].buffer, planes[1].rowStride,
+            planes[2].buffer, planes[2].rowStride,
+            width, height, format,
+            outputBuffer
+        )
+        outputBuffer.rewind()
+        bitmap.copyPixelsFromBuffer(outputBuffer)
         return bitmap
     }
 }

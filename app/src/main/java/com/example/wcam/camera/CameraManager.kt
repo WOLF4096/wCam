@@ -90,16 +90,30 @@ class CameraManager(
         val rawHeight = largestRawSize?.height ?: 3072
         val burstFormat = if (isBurstMode) "RAW" else "" // placeholder, caller overrides via skip mechanism
 
-        // JPEG ImageReader (skip if RAW-only burst)
+        // JPEG/YUV ImageReader (skip if RAW-only burst)
         val jpegSizes = streamMap.getOutputSizes(ImageFormat.JPEG)
         val largestJpegSize = jpegSizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
         val jpegWidth = largestJpegSize?.width ?: rawWidth
         val jpegHeight = largestJpegSize?.height ?: rawHeight
         val jpegMax = if (isBurstMode) 30 else 8
 
-        if (jpegImageReader == null || jpegImageReader!!.width != jpegWidth || jpegImageReader!!.height != jpegHeight) {
+        val targetFormat = if (isDirectJpegMode) {
+            // Check if YCBCR_P010 (0x36) is supported
+            val yuvSizes = streamMap.getOutputSizes(0x36)
+            if (yuvSizes != null && yuvSizes.any { it.width == jpegWidth && it.height == jpegHeight }) {
+                Log.d("CameraManager", "Direct mode: Using YCBCR_P010 (10-bit YUV)")
+                0x36
+            } else {
+                Log.d("CameraManager", "Direct mode: YCBCR_P010 not found, falling back to YUV_420_888")
+                ImageFormat.YUV_420_888
+            }
+        } else {
+            ImageFormat.JPEG
+        }
+
+        if (jpegImageReader == null || jpegImageReader!!.width != jpegWidth || jpegImageReader!!.height != jpegHeight || jpegImageReader!!.imageFormat != targetFormat) {
             jpegImageReader?.close()
-            jpegImageReader = ImageReader.newInstance(jpegWidth, jpegHeight, ImageFormat.JPEG, jpegMax)
+            jpegImageReader = ImageReader.newInstance(jpegWidth, jpegHeight, targetFormat, jpegMax)
         }
         jpegImageReader?.setOnImageAvailableListener({ reader ->
             try { reader.acquireNextImage()?.let { listener.onJpegImageAvailable(it) } }
