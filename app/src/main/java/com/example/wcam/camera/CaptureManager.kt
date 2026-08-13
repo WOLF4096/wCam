@@ -96,6 +96,19 @@ class CaptureManager(
             set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
             // Also turn off Edge Enhancement for a more "raw" look from YUV
             set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
+
+            // Apply OIS if enabled and in RAW or Direct JPG mode
+            val isOisEnabled = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
+            val currentMode = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+            // 0: RAW拍摄, 1: JPG直出
+            if (isOisEnabled && (currentMode == 0 || currentMode == 1)) {
+                val oisModes = chars?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                if (oisModes != null && oisModes.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
+                    set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                }
+            } else {
+                set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            }
         }
     }
 
@@ -481,7 +494,7 @@ class CaptureManager(
         try {
             val demosaicStart = System.currentTimeMillis()
             val useLinear = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear"
-            val useNRLab = preferenceManager.getBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, false)
+            val useOis = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
             val useFullDR = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited") == "Full"
 
             // 8-bit Bitmap for JPEG
@@ -495,7 +508,7 @@ class CaptureManager(
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = false,
                     useLinear = useLinear,
-                    useNRLab = useNRLab,
+                    useNRLab = useOis,
                     useFullDynamicRange = useFullDR
                 )
             }
@@ -511,7 +524,7 @@ class CaptureManager(
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = true,
                     useLinear = useLinear,
-                    useNRLab = useNRLab,
+                    useNRLab = useOis,
                     useFullDynamicRange = useFullDR
                 )
             }

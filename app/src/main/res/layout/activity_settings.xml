@@ -356,11 +356,11 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="亮色分离降噪"
+                        android:text="光学防抖"
                         android:textColor="@color/settings_text_main"
                         android:textSize="13sp" />
                     <Switch
-                        android:id="@+id/switch_nr_lab"
+                        android:id="@+id/switch_ois"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:thumbTint="@color/white"

@@ -98,9 +98,9 @@ class SettingsActivity : AppCompatActivity() {
         binding.segDrLimited.setOnClickListener { saveDynamicRange("Limited") }
         binding.segDrFull.setOnClickListener { saveDynamicRange("Full") }
 
-        // Lab Noise Reduction Switch
-        binding.switchNrLab.setOnCheckedChangeListener { _, isChecked ->
-            preferenceManager.saveBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, isChecked)
+        // OIS Switch
+        binding.switchOis.setOnCheckedChangeListener { _, isChecked ->
+            preferenceManager.saveBoolean(PreferenceManager.KEY_OIS_ENABLED, isChecked)
         }
 
         // Watermark
@@ -397,8 +397,8 @@ class SettingsActivity : AppCompatActivity() {
         val dynamicRange = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited")
         updateDynamicRangeUI(dynamicRange)
 
-        // Lab Noise Reduction
-        binding.switchNrLab.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_NR_LAB_ENABLED, false)
+        // OIS
+        binding.switchOis.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
 
         // Watermark
         selectWmMode(preferenceManager.getString("wm_mode", "None"))
