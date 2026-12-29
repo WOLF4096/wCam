@@ -25,6 +25,8 @@ class PreferenceManager(context: Context) {
         const val KEY_GRID_VISIBLE = "grid_visible"
         const val KEY_HISTOGRAM_VISIBLE = "histogram_visible"
         const val KEY_IMAGE_QUALITY = "image_quality"
+        const val KEY_CHROMA_SUBSAMPLING = "chroma_subsampling" // "444"(default), "422", "420"
+        const val KEY_CHROMA_DENOISE = "chroma_denoise" // 0..100, default 10
         const val KEY_DEMOSAIC_ALGO = "demosaic_algo"
         const val KEY_IS_PHOTO_MODE = "is_photo_mode"
         const val KEY_PHOTO_RATIO = "photo_ratio"

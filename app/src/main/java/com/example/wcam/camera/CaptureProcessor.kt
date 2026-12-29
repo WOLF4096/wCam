@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.example.wcam.PreferenceManager
 import com.example.wcam.util.FileLogger
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -104,8 +105,7 @@ class CaptureProcessor(
             ?: throw IOException("Failed to create MediaStore entry")
 
         contentResolver.openOutputStream(uri)?.use { os ->
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, os)
-            os.flush()
+            writeJpeg(finalBitmap, quality, os)
         } ?: throw IOException("Failed to open output stream")
 
         try {
@@ -191,8 +191,7 @@ class CaptureProcessor(
             ?: throw IOException("Failed to create MediaStore entry")
 
         contentResolver.openOutputStream(uri)?.use { os ->
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, os)
-            os.flush()
+            writeJpeg(finalBitmap, quality, os)
         } ?: throw IOException("Failed to open output stream")
 
         try {
@@ -338,6 +337,25 @@ class CaptureProcessor(
         if (finalBitmap != rotatedBitmap) finalBitmap.recycle()
         if (rotatedBitmap != bitmap) rotatedBitmap.recycle()
         return uri
+    }
+
+    private fun writeJpeg(bitmap: Bitmap, quality: Int, os: java.io.OutputStream) {
+        val subsampling = preferenceManager.getString(PreferenceManager.KEY_CHROMA_SUBSAMPLING, "444")
+        val denoise = preferenceManager.getInt(PreferenceManager.KEY_CHROMA_DENOISE, 10)
+        val bytes = try {
+            DemosaicEngine.encodeJpeg(bitmap, quality, subsampling, denoise)
+        } catch (e: Exception) {
+            FileLogger.e("CaptureProcessor", "Native JPEG encode failed", e)
+            null
+        }
+        if (bytes != null && bytes.isNotEmpty()) {
+            os.write(bytes)
+            os.flush()
+        } else {
+            // Fallback to platform encoder if native encoding failed.
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, os)
+            os.flush()
+        }
     }
 
     private fun extractExifBytes(width: Int, height: Int, characteristics: CameraCharacteristics?, result: TotalCaptureResult?, location: android.location.Location?): ByteArray? {

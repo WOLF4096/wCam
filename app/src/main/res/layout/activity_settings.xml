@@ -134,6 +134,90 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/layout_chroma_subsampling"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="色度采样"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:minWidth="60dp" />
+                    <TextView
+                        android:id="@+id/seg_ss_444"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="444"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginEnd="4dp"
+                        android:clickable="true" />
+                    <TextView
+                        android:id="@+id/seg_ss_422"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="422"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginHorizontal="4dp"
+                        android:clickable="true" />
+                    <TextView
+                        android:id="@+id/seg_ss_420"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="420"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginStart="4dp"
+                        android:clickable="true" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_chroma_denoise"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="色域降噪"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:minWidth="60dp" />
+                    <SeekBar
+                        android:id="@+id/seekbar_denoise"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="10" />
+                    <TextView
+                        android:id="@+id/tv_denoise_val"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="10"
+                        android:textColor="@color/settings_primary"
+                        android:textSize="14sp"
+                        android:minWidth="40dp"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/layout_direct_jpeg"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

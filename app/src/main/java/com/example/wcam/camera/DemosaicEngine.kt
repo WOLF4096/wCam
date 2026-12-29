@@ -47,6 +47,30 @@ object DemosaicEngine {
         outputBuffer: ByteBuffer
     )
 
+    private external fun nativeEncodeJpeg(
+        pixels: IntArray, width: Int, height: Int,
+        quality: Int, subsampling: Int, denoise: Int
+    ): ByteArray?
+
+    /**
+     * Encode an ARGB_8888 bitmap as baseline JPEG with explicit chroma subsampling.
+     * subsampling: "444" (default), "422", "420".
+     * denoise: 0..100 chroma noise reduction strength.
+     */
+    fun encodeJpeg(bitmap: Bitmap, quality: Int, subsampling: String, denoise: Int): ByteArray? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val ss = when (subsampling) {
+            "420" -> 2
+            "422" -> 1
+            else -> 0
+        }
+        return nativeEncodeJpeg(pixels, w, h, quality.coerceIn(1, 100), ss, denoise.coerceIn(0, 100))
+    }
+
     fun processFromBuffer(
         buffer: ByteBuffer,
         width: Int,
