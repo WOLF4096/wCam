@@ -61,28 +61,28 @@
       "manufacturer": "vivo",
       "lsc_strength": 1.30,
       "default_max_diopter": 50.0,
-      "default_logical_camera_id": "0",
+      "default_logical_camera_id": "2",
       "default_physical_camera_id": "2",
       "lens_order": ["前置", "广角", "主摄", "长焦"],
       "cameras": [
         {
           "id": "2",
           "name": "主摄",
-          "logical_id": "0",
+          "logical_id": "2",
           "supports_raw": true,
           "preview_size": "1920x1440@30"
         },
         {
           "id": "3",
           "name": "长焦",
-          "logical_id": "0",
+          "logical_id": "3",
           "supports_raw": true,
           "preview_size": "1920x1440@30"
         },
         {
           "id": "4",
           "name": "广角",
-          "logical_id": "0",
+          "logical_id": "4",
           "supports_raw": true,
           "preview_size": "1920x1440@30"
         },
