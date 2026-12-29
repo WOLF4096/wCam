@@ -444,7 +444,7 @@ class SettingsActivity : AppCompatActivity() {
         updateDynamicRangeUI(dynamicRange)
 
         // OIS
-        binding.switchOis.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
+        binding.switchOis.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
 
         // Watermark
         selectWmMode(preferenceManager.getString("wm_mode", "None"))

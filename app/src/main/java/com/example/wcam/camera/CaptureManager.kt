@@ -98,7 +98,7 @@ class CaptureManager(
             set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
 
             // Apply OIS if enabled and in RAW or Direct JPG mode
-            val isOisEnabled = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
+            val isOisEnabled = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
             val currentMode = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
             // 0: RAW拍摄, 1: JPG直出
             if (isOisEnabled && (currentMode == 0 || currentMode == 1)) {
@@ -498,7 +498,7 @@ class CaptureManager(
         try {
             val demosaicStart = System.currentTimeMillis()
             val useLinear = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear"
-            val useOis = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, false)
+            val useOis = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
             val useFullDR = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited") == "Full"
 
             // 8-bit Bitmap for JPEG

@@ -1,6 +1,8 @@
 # wCam 架构与流程文档
 
-本文档描述当前代码的真实结构、数据流与已知边界，对应版本 **1.1.0**。旧版 `docs/` 分析稿已移除；如与代码冲突，以代码与本文档为准。
+本文档描述当前代码的真实结构、数据流与已知边界，对应版本 **1.1.1**。旧版 `docs/` 分析稿已移除；如与代码冲突，以代码与本文档为准。
+
+> 项目定位：**个人玩具项目**，非成熟产品；只适配当前这一台手机及其当前系统版本（vivo V2509A + Android 16），系统更新后可能失效；其他机型/系统版本上能用但不一定好用。
 
 ## 1. 总体结构
 
@@ -127,7 +129,7 @@ app/src/main/cpp/
 - 模式：`current_mode_index`、`settings_jpeg_source`（`Demosaic`/`Direct`）、`burst_enabled`、`burst_format`。
 - 镜头：`lens_id`、`physical_lens_id`。
 - 手动参数：`param_ev_*`、`param_wb_*`、`param_iso_*`、`param_s_*`、`param_af_*`。
-- 编码/动态范围/直方图/OIS：`settings_encoding_mode`、`settings_dynamic_range`、`histogram_visible`、`settings_ois_enabled`。
+- 编码/动态范围/直方图/OIS：`settings_encoding_mode`、`settings_dynamic_range`、`histogram_visible`、`settings_ois_enabled`（默认开；设备不支持 OIS 时由 `LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION` 判断后自动忽略）。
 - 水印：`wm_mode`、`wm_show_time`、`wm_show_params`、`wm_show_algo`、`wm_show_text`、`wm_custom_text`。
 - 自动拍摄/定时：`countdown_val_x10`、`auto_capture_mode`、`auto_interval_sec`、`auto_interval_duration`、`auto_continuous_count`、`auto_black_screen`。
 
@@ -138,16 +140,19 @@ app/src/main/cpp/
 
 ## 6. 机型适配要点
 
+> **个人玩具项目：只适配当前这一台手机 + 当前系统版本（vivo V2509A + Android 16）。** 系统升级/降级后可能就用不了了；其他机型或系统版本一律回退默认配置，能用但不保证好用。
+
 - `ConfigManager` 读取 `assets/configs.json`：以 `Build.MODEL` 匹配 `device_configs`，否则用 `default_config`。
 - `CameraConfig` 字段：`id`（相机 ID / 物理 ID）、`name`、`logical_id`（实际 `openCamera` 使用的 ID）、`supports_raw`、`preview_size`。
-- **vivo V2509A**：所有后置物理镜头被系统暴露为独立相机 ID（2 主摄 6.25mm、3 长焦 13.3mm、4 广角 2.32mm、5 超长焦 31.25mm，均 RAW=true 且支持 1920x1440@30）。当前配置把 2/3/4 分别作为独立相机打开（`logical_id == id`），默认 `default_logical_camera_id = "2"`；相机 5 暂未放入界面。之前使用逻辑 0 + `physicalCameraId` 会令 MTK HAL 崩溃，故禁用。
-- **Xiaomi 23049RAD8C**：按 `configs.json` 的 id/logical_id 映射打开（前置 1、微距 3、主摄 0、广角 2）。
+- **vivo V2509A（Android 16，唯一适配机型）**：所有后置物理镜头被系统暴露为独立相机 ID（2 主摄 6.25mm、3 长焦 13.3mm、4 广角 2.32mm、5 超长焦 31.25mm，均 RAW=true 且支持 1920x1440@30）。当前配置把 2/3/4 分别作为独立相机打开（`logical_id == id`），默认 `default_logical_camera_id = "2"`；相机 5 暂未放入界面。之前使用逻辑 0 + `physicalCameraId` 会令 MTK HAL 崩溃，故禁用。
+- 其他机型/系统版本未适配，不要视为可用；同型号升级或降级系统后也可能失效。
 
 ## 7. 已知限制与风险
 
-1. 视频/RAW 录制/高速视频未实现，仅有模式占位。
-2. 去马赛克与部分 JNI（如 P010/YUV 转换）是简化实现，未覆盖全部格式/边界条件。
-3. `CaptureManager` 的待处理队列在异常丢帧时的清理、`MainActivity` 大而全的结构、状态分散在 SharedPreferences 等属于既有技术债，按当前要求不做重构。
-4. 色度采样与色域降噪仅作用于 JPG；HEIF 由系统编码器决定参数。
-5. 测试只有 16 个纯函数单元测试，Camera2/native/JPEG 编码器需真机回归。
-6. 仅两个机型配置，不同厂商/机型需要自行补充 `configs.json` 并验证 HAL 兼容性。
+1. **个人玩具项目**：只保证当前手机（vivo V2509A）+ 当前系统版本（Android 16）可用；更新系统后可能用不了，其他机型/系统版本上能用但不保证好用，兼容性与稳定性不做承诺。
+2. 视频/RAW 录制/高速视频未实现，仅有模式占位。
+3. 去马赛克与部分 JNI（如 P010/YUV 转换）是简化实现，未覆盖全部格式/边界条件。
+4. `CaptureManager` 的待处理队列在异常丢帧时的清理、`MainActivity` 大而全的结构、状态分散在 SharedPreferences 等属于既有技术债，按当前要求不做重构。
+5. 色度采样与色域降噪仅作用于 JPG；HEIF 由系统编码器决定参数。
+6. 测试只有 16 个纯函数单元测试，Camera2/native/JPEG 编码器需真机回归。
+7. 仅适配当前这一台机型/系统版本，其他设备需要自行补充 `configs.json` 并验证 HAL 兼容性。
