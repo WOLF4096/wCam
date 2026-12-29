@@ -137,17 +137,15 @@ class PreviewGlRenderer : SurfaceTexture.OnFrameAvailableListener {
         cameraSurfaceTexture?.updateTexImage()
         cameraSurfaceTexture?.getTransformMatrix(mSTMatrix)
         
-        // Self-healing: if viewport dimensions are stale (zero), query from EGL surface
-        var vpW = surfaceWidth
-        var vpH = surfaceHeight
-        if (vpW <= 0 || vpH <= 0) {
-            val wArr = IntArray(1); val hArr = IntArray(1)
-            EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_WIDTH, wArr, 0)
-            EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_HEIGHT, hArr, 0)
-            vpW = wArr[0]; vpH = hArr[0]
-            if (vpW > 0 && vpH > 0) {
-                surfaceWidth = vpW; surfaceHeight = vpH
-            }
+        // Always use the real EGL surface size; cached view size can be stale (e.g. before
+        // the first layout pass) and then the viewport only covers part of the preview.
+        val wArr = IntArray(1); val hArr = IntArray(1)
+        EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_WIDTH, wArr, 0)
+        EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_HEIGHT, hArr, 0)
+        val vpW = if (wArr[0] > 0) wArr[0] else surfaceWidth
+        val vpH = if (hArr[0] > 0) hArr[0] else surfaceHeight
+        if (vpW > 0 && vpH > 0) {
+            surfaceWidth = vpW; surfaceHeight = vpH
         }
         
         GLES20.glViewport(0, 0, vpW, vpH)

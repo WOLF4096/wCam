@@ -43,8 +43,10 @@ class CameraManager(
         try {
             Log.d("PerfLog", "manager.openCamera start for $logicalId")
             manager.openCamera(logicalId, stateCallback, backgroundHandler)
-        } catch (e: CameraAccessException) {
-            FileLogger.e("CameraManager", "Failed to open camera", e)
+        } catch (e: Exception) {
+            // Some devices (e.g. vivo) throw IllegalArgumentException when the camera
+            // service is still tearing down a previous session. Never let that kill the app.
+            FileLogger.e("CameraManager", "Failed to open camera $logicalId", e)
         }
     }
 

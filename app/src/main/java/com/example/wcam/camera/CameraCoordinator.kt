@@ -82,6 +82,8 @@ class CameraCoordinator(
     private var currentPhysicalId: String? = null
     private var coordinatorCaptureLock = false
     private var currentZoomRatio = 1.0f
+    private val sessionLock = Any()
+    private var sessionCreateInFlight = false
 
     private var countdownManager: CountdownManager? = null
     private var autoCaptureManager: AutoCaptureManager? = null
@@ -104,14 +106,25 @@ class CameraCoordinator(
         
         Log.d("PerfLog", "openCamera called for logical=$logicalId, physical=$physicalId")
         val handler = backgroundHandler ?: return
-        cameraManager.openCamera(logicalId, handler)
+        try {
+            cameraManager.openCamera(logicalId, handler)
+        } catch (e: Exception) {
+            Log.e("CameraCoordinator", "Failed to open camera $logicalId", e)
+        }
     }
 
     fun closeCamera() {
-        captureSession?.close()
-        captureSession = null
-        cameraManager.closeCamera()
-        cameraDevice = null
+        synchronized(sessionLock) {
+            try {
+                captureSession?.close()
+            } catch (e: Exception) {
+                Log.w("CameraCoordinator", "close captureSession failed", e)
+            }
+            captureSession = null
+            sessionCreateInFlight = false
+            cameraManager.closeCamera()
+            cameraDevice = null
+        }
     }
 
     private fun startBackgroundThread() {
@@ -197,15 +210,22 @@ class CameraCoordinator(
 
     // CaptureSessionManager.SessionListener implementation
     override fun onSessionConfigured(session: CameraCaptureSession) {
-        captureSession = session
-        listener.onSessionConfigured()
+        synchronized(sessionLock) {
+            sessionCreateInFlight = false
+            captureSession = session
+            listener.onSessionConfigured()
+        }
     }
 
     override fun onSessionConfigureFailed() {
+        synchronized(sessionLock) {
+            sessionCreateInFlight = false
+        }
         listener.onError("Session configuration failed")
     }
 
     fun createPreviewSession() {
+      synchronized(sessionLock) {
         val startTime = System.currentTimeMillis()
         Log.d("PerfLog", "createPreviewSession started")
         val cam = cameraDevice ?: return
@@ -213,6 +233,15 @@ class CameraCoordinator(
         val handler = backgroundHandler ?: return
         val characteristics = activeCharacteristics ?: return
         val texture = listener.getPreviewSurfaceTexture() ?: return
+
+        // Coalesce duplicate requests (onCameraOpened / onResume / onSurfaceTextureAvailable):
+        // two concurrent createCaptureSession calls on the same preview Surface fail with
+        // "SurfaceTexture connect: already connected" and leave the preview black.
+        if (sessionCreateInFlight) {
+            Log.d("PerfLog", "createPreviewSession ignored: session creation already in flight")
+            return
+        }
+        sessionCreateInFlight = true
 
         try {
             captureSession?.close()
@@ -292,14 +321,11 @@ class CameraCoordinator(
                 }
             }
 
-            // Determine if we really need to pass a physical ID.
-            // On Xiaomi/Redmi devices, passing physical ID "0" to a session opened with logical ID "0" 
-            // can cause a configuration fail.
-            val effectivePhysicalId = if (currentPhysicalId != null && currentPhysicalId != currentLogicalId) {
-                currentPhysicalId
-            } else {
-                null
-            }
+            // Do not attach physicalCameraId to OutputConfiguration.
+            // On vivo/MTK (e.g. V2509A) requesting physical streams on the logical camera
+            // crashes camerahalserver in MTK featurepipe streaming (SIGSEGV in TPINode),
+            // leaving the preview permanently black. Logical camera open handles lens switching.
+            val effectivePhysicalId: String? = null
 
             val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
             val jpegSurf = cameraManager.jpegImageReader?.surface
@@ -321,9 +347,11 @@ class CameraCoordinator(
             )
             Log.d("PerfLog", "createPreviewSession call finished, took ${System.currentTimeMillis() - startTime}ms")
         } catch (e: Exception) {
+            sessionCreateInFlight = false
             Log.e("CameraCoordinator", "Failed to create preview session", e)
             listener.onError("Preview error: ${e.message}")
         }
+      }
     }
 
     fun pausePreview() {
@@ -335,6 +363,7 @@ class CameraCoordinator(
     }
 
     fun resumePreview(callback: CameraCaptureSession.CaptureCallback) {
+      synchronized(sessionLock) {
         val session = captureSession ?: return
         val request = previewRequestBuilder ?: return
         val handler = backgroundHandler ?: return
@@ -342,9 +371,10 @@ class CameraCoordinator(
         try {
             Log.d("PerfLog", "resumePreview (setRepeatingRequest) start")
             session.setRepeatingRequest(request.build(), callback, handler)
-        } catch (e: CameraAccessException) {
+        } catch (e: Exception) {
             Log.e("CameraCoordinator", "Failed to resume preview", e)
         }
+      }
     }
 
     fun setZoom(ratio: Float) {

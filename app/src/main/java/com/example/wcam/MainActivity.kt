@@ -61,6 +61,13 @@ class MainActivity : AppCompatActivity(),
     private lateinit var manualParamController: ManualParamController
     private lateinit var overlayController: OverlayController
     private lateinit var streamMonitor: CameraStreamMonitor
+    private var streamRecoverPending = false
+    private val streamRecoverRunnable = Runnable {
+        streamRecoverPending = false
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            openCamera()
+        }
+    }
     private lateinit var gestureManager: GestureManager
     private lateinit var lensController: LensController
     private lateinit var aspectController: AspectRatioController
@@ -199,9 +206,12 @@ class MainActivity : AppCompatActivity(),
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
         if (permissions.all { it.value }) {
+            // initApp() already starts the camera and handleOnResume() binds the preview surface.
+            // Calling openCamera() here as well caused a duplicate open → session race crash.
             initApp()
-            if (binding.cameraPreview.isAvailable) openCamera()
-            else binding.cameraPreview.surfaceTextureListener = surfaceTextureListener
+            if (!binding.cameraPreview.isAvailable) {
+                binding.cameraPreview.surfaceTextureListener = surfaceTextureListener
+            }
         } else {
             showToast(getString(R.string.toast_camera_permission_required))
             finish()
@@ -409,6 +419,7 @@ class MainActivity : AppCompatActivity(),
         
         coordinator.start() 
         startLocationUpdates()
+        if (this::streamMonitor.isInitialized) streamMonitor.stop()
         streamMonitor = CameraStreamMonitor(coordinator.getBackgroundHandler() ?: android.os.Handler(android.os.Looper.getMainLooper()), config, this)
         streamMonitor.start()
         deviceOrientationTracker.enable()
@@ -445,6 +456,9 @@ class MainActivity : AppCompatActivity(),
     private fun handleOnPause() {
         deviceOrientationTracker.disable()
         stopLocationUpdates()
+        if (this::streamMonitor.isInitialized) streamMonitor.stop()
+        android.os.Handler(mainLooper).removeCallbacks(streamRecoverRunnable)
+        streamRecoverPending = false
         coordinator.stop()
     }
 
@@ -868,7 +882,15 @@ class MainActivity : AppCompatActivity(),
     override fun getCameraCapabilities(): CameraCapabilities = cameraCapabilities
     override fun getLocation(): Location? = lastLocation
 
-    override fun onStreamFrozen() { runOnUiThread { coordinator.closeCamera(); android.os.Handler(mainLooper).postDelayed({ openCamera() }, 500) } }
+    override fun onStreamFrozen() {
+        runOnUiThread {
+            if (streamRecoverPending) return@runOnUiThread
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@runOnUiThread
+            streamRecoverPending = true
+            coordinator.closeCamera()
+            android.os.Handler(mainLooper).postDelayed(streamRecoverRunnable, 500)
+        }
+    }
     override fun onHistogramUpdate(r: IntArray, g: IntArray, b: IntArray) { overlayController.updateHistogram(r, g, b) }
     override fun isHistogramVisible(): Boolean = viewModel.isHistogramVisible.value
     override fun isCaptureInProgress(): Boolean = coordinator.isCaptureInProgress()
