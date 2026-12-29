@@ -1,15 +1,25 @@
+# --- 构建与本地配置 ---
 *.iml
-.gradle
+.gradle/
+.kotlin/
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
 local.properties
+.externalNativeBuild/
+.cxx/
+/build/
+/captures/
+**/build/
+
+# --- IDE / 编辑器 ---
+.idea/
+.vscode/
+.DS_Store
+
+# --- 本地记忆与临时产物（不入库） ---
+.workbuddy/
+.artifacts/
+.agents/
+apk/
+*.log
+*.tmp
+*.swp

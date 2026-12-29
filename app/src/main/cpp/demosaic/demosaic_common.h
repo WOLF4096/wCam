@@ -38,6 +38,9 @@ struct DemosaicParams {
     float maxDistSq;
     bool highBitDepth;
     bool useLinear;
+    bool useNRLab;
+    bool useFullDynamicRange;
+    float highlightRecoveryThreshold;
 };
 
 extern float gamma_lut[1024];
@@ -129,6 +132,13 @@ inline float tonemap(float x) {
     return std::clamp(res, 0.0f, 1.0f);
 }
 
+// Low-impact soft clip for Linear mode to align with ISP's highlight handling
+inline float linear_soft_clip(float x) {
+    if (x <= 0.75f) return x;
+    // Compress 0.75-5.0 range into 0.75-1.0
+    return 0.75f + 0.25f * std::tanh((x - 0.75f) / 0.5f);
+}
+
 inline uint16_t float_to_half(float f) {
     uint32_t i = *(uint32_t*)&f;
     uint32_t s = (i >> 16) & 0x8000;
@@ -155,8 +165,9 @@ inline uint32_t rgb_to_pixel_8bit(float r, float g, float b, const DemosaicParam
 
     // --- Highlight Recovery (Channel Stealing) ---
     float inputPeak = std::max({r, g, b});
-    if (inputPeak > 0.85f) {
-        float blend = std::min(1.0f, (inputPeak - 0.85f) / 0.15f);
+    float thresh = p.highlightRecoveryThreshold;
+    if (inputPeak > thresh) {
+        float blend = std::min(1.0f, (inputPeak - thresh) / (thresh * 0.2f + 1e-6f));
         blend = blend * blend; // Smooth transition
         r = r * (1.0f - blend) + inputPeak * blend;
         g = g * (1.0f - blend) + inputPeak * blend;
@@ -175,7 +186,8 @@ inline uint32_t rgb_to_pixel_8bit(float r, float g, float b, const DemosaicParam
     }
 
     if (p.useLinear) {
-        // Skip tonemapping and gamma for linear output
+        // Apply soft-clip to match ISP's highlights even in linear mode
+        rr = linear_soft_clip(rr); gg = linear_soft_clip(gg); bb = linear_soft_clip(bb);
         return 0xFF000000 |
                ((uint32_t)std::clamp(bb * 255.0f, 0.0f, 255.0f) << 16) |
                ((uint32_t)std::clamp(gg * 255.0f, 0.0f, 255.0f) << 8) |
@@ -200,8 +212,9 @@ inline uint64_t rgb_to_pixel_16bit(float r, float g, float b, const DemosaicPara
 
     // --- Highlight Recovery (Channel Stealing) ---
     float inputPeak = std::max({r, g, b});
-    if (inputPeak > 0.85f) {
-        float blend = std::min(1.0f, (inputPeak - 0.85f) / 0.15f);
+    float thresh = p.highlightRecoveryThreshold;
+    if (inputPeak > thresh) {
+        float blend = std::min(1.0f, (inputPeak - thresh) / (thresh * 0.2f + 1e-6f));
         blend = blend * blend; // Smooth transition
         r = r * (1.0f - blend) + inputPeak * blend;
         g = g * (1.0f - blend) + inputPeak * blend;
@@ -220,7 +233,8 @@ inline uint64_t rgb_to_pixel_16bit(float r, float g, float b, const DemosaicPara
     }
 
     if (p.useLinear) {
-        // Pure linear 16-bit float (scRGB style)
+        // Apply soft-clip to match ISP's highlights even in linear mode
+        rr = linear_soft_clip(rr); gg = linear_soft_clip(gg); bb = linear_soft_clip(bb);
         return (uint64_t)float_to_half(rr) |
                ((uint64_t)float_to_half(gg) << 16) |
                ((uint64_t)float_to_half(bb) << 32) |

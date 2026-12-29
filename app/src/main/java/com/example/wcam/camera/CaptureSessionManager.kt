@@ -27,6 +27,8 @@ class CaptureSessionManager(
     }
 
     private var captureSession: CameraCaptureSession? = null
+    private val sessionLock = Any()
+    private var sessionGeneration = 0
 
     fun createSession(
         camera: CameraDevice,
@@ -38,16 +40,34 @@ class CaptureSessionManager(
     ) {
         try {
             Log.d("PerfLog", "createSession started")
-            captureSession?.close()
+            val generation = synchronized(sessionLock) {
+                try { captureSession?.close() } catch (_: Exception) {}
+                captureSession = null
+                ++sessionGeneration
+            }
 
             val previewStateCallback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
+                    val isCurrent = synchronized(sessionLock) {
+                        if (generation != sessionGeneration) {
+                            false
+                        } else {
+                            captureSession = session
+                            true
+                        }
+                    }
+                    if (!isCurrent) {
+                        Log.d("PerfLog", "Ignoring stale session onConfigured (gen=$generation)")
+                        try { session.close() } catch (_: Exception) {}
+                        return
+                    }
                     Log.d("PerfLog", "CameraCaptureSession.StateCallback.onConfigured")
-                    captureSession = session
                     listener.onSessionConfigured(session)
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
+                    val isCurrent = synchronized(sessionLock) { generation == sessionGeneration }
+                    if (!isCurrent) return
                     Log.d("PerfLog", "CameraCaptureSession.StateCallback.onConfigureFailed")
                     listener.onSessionConfigureFailed()
                 }

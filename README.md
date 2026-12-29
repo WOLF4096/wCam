@@ -1,157 +1,203 @@
-# wCam - 高位深移动端原始图像开发相机与自定义 ISP 引擎
+# wCam
 
-<div align="center">
-  <b>专业级 Android RAW 摄影 ｜ 完全自主可控 16-bit 图像处理流水线</b>
-</div>
+<img src="docs/LOGO.png" width="120" align="right" alt="wCam logo">
 
----
+基于 Android Camera2 与 NDK 的 RAW 摄影工具：直接把传感器 RAW 流抓进自研的去马赛克/色彩管线，输出 DNG、JPG 或 HEIF；同时保留一条绕过软件解拜耳的 ISP YUV 直出通路。
 
-## 📖 项目简介
+- 当前版本：**1.1.2**（versionCode 10102）
+- 平台：Android 9+（minSdk 28，targetSdk 35，compileSdk 37）
+- 包名：`com.example.wcam`
+- 语言：Kotlin + C++（NDK / OpenMP）
 
-wCam 是一款专为 Android 平台设计的高级、实验性专业级摄影应用程序。它专注于从相机硬件底层（基于 Camera2 API）获取原始的 RAW Bayer 信号，并建立了一条完全自主可控的 **16-bit 图像信号处理（ISP）流水线**。
-
-本项目坚持**纯粹数学显影**路径，全链路基于物理光学逻辑与经典数字信号处理算法实现，**不包含任何 AI 增强、计算摄影补丁或深度学习降噪**。我们推崇最真实的信号还原：捕获的光子即是全部，没有任何“脑补”修复。这不仅是一个摄影工具，更是对光学本质的敬畏，让用户对画质拥有绝对的控制权。
-
----
-
-## ✨ 核心功能特色
-
-*   **完全手动控制**：支持手动设置 ISO、快门速度、白平衡、对焦等参数，摆脱系统限制。
-*   **精准闪光灯控制（预闪状态机）**：完全模拟专业相机的 AE（自动曝光）预闪机制。拍摄时先触发短促预闪以测算反光强度，曝光收敛后再触发主闪光，确保纯黑环境下的精准曝光。支持常亮（Torch）模式用于辅助对焦。
-*   **实时直方图**：采用降采样与多线程技术，后台抽取亮度信息计算 0-255 亮度级别分布，前台流畅绘制起伏曲线，无卡顿呈现准确曝光参考。
-*   **自动连续拍摄与定格动画**：内置高精度时间调度器。自由设定拍摄间隔与持续时间，智能处理长曝光耗时（等待写入完毕再进行下一张），完美支持星空延时、光绘等场景。
-*   **线性伽马工作流**：坚持真正的线性工作流，保留极致的画面宽容度。即便直出 JPEG，也采用最高精度浮点运算，仅在最后一步施加 sRGB 伽马压制，防止高光溢出。
-*   **OLED 屏幕保护与低功耗模式**：在自动拍摄时，支持黑屏或进入省电模式（停止预览流渲染），进度条会在屏幕内随机移动以防止 OLED 烧屏。
+> **项目定位：个人玩具项目。** 这是作者自用的个人实验/玩具项目，不是面向大众的成熟产品，不承诺稳定性、兼容性或持续维护。
+>
+> **适配范围：只针对当前这一台手机及其当前系统软件版本做过开发验证——vivo V2509A，系统版本 `PD2509E_A_16.0.30.28.W10`（Android 16 / Funtouch OS 16.0，系统构建时间 2026-10-20 20:52:37 CST）。** 这是个人自用项目，**连这套「当前手机 + 当前系统版本」组合也不保证一定能用**；系统更新（升级或降级）后同样可能用不了。其他机型或其他系统版本上可能可以安装、启动甚至拍照，但**能用不代表好用**——预览、镜头切换、厂商 HAL 兼容性、画质等均不保证，遇到黑屏、闪退、功能失效属正常现象，需要自行排查或补充配置。
 
 ---
 
-## 🚀 核心技术架构：自定义 ISP 全链路显影流水线
+## 当前状态
 
-不同于常规相机应用请求封装好的 JPEG 或 YUV 数据，wCam 在软件层面重新搭建了图像处理流水线。当用户按下快门，系统直接捕获 `RAW_SENSOR` 格式数据，并交由 C++ 引擎（NDK）进行高性能显影。
-
-| 处理节点 | 模块名称 | 实现状态 | 算法细节与工程实现说明 |
-| :---: | :--- | :---: | :--- |
-| **01** | **数据捕获与解包** | ✅ | 捕获 Camera2 API 输出的 10-16 bit RAW 数据缓冲区。通过解析 `Row Stride` 与 `Pixel Stride` 进行内存对齐处理，提取出传感器的原始 Bayer 矩阵，映射到一维 `ByteBuffer` 供 C++ 引擎高速寻址。 |
-| **02** | **黑电平校正 (BLC)** | ✅ | 补偿传感器在零光照条件下的暗电流偏移。从 `CameraCharacteristics` 动态获取各通道的 Black Level，在 C++ 引擎中对每个像素执行高精度减法并进行下界钳位（Clamp），确保黑场纯净。 |
-| **03** | **坏点修复 (DPC)** | ❌ | 尚未集成热像素（Hot Pixels）与死像素（Dead Pixels）的空域异常值检测。在极限长曝光下，传感器固有瑕疵将被保留。 |
-| **04** | **镜头阴影校正 (LSC)** | ✅ | 针对镜头光学渐晕现象（Vignetting），提取系统提供的低分辨率网格补偿矩阵（Shading Map）。利用双线性插值计算全分辨率下的逐像素增益系数。 |
-| **05** | **数字增益与白平衡** | ✅ | 基于系统测光元数据（`RggbChannelVector`），对 R 和 B 通道施加标定增益，以校准环境光源色温。此步骤在浮点精度下完成。 |
-| **06** | **去马赛克 (Demosaic)** | ✅ | 将单色 CFA 阵列（Bayer）插值重构为完整的 RGB 图像。工程内置 10 种顶级算法（含 AMaZE），基于多线程架构实现。 |
-| **07** | **噪点抑制 (NR)** | ❌ | 未集成空域双边滤波或频域小波降噪等算法。目前保留最原始的光学颗粒感。 |
-| **08** | **色彩校正 (CCM)** | ✅ | 补偿传感器滤光片的光谱串扰。提取设备底层的 3x3 色彩校正矩阵，将设备相关色域映射至标准线性参考空间。 |
-| **09** | **色彩空间转换** | ✅ | 建立多目标色彩空间映射机制：标准 JPG 使用 sRGB，高动态范围 HEIF 采用 Display P3。 |
-| **10** | **伽马与色调映射** | ✅ | 实现了基础的 sRGB OETF 非线性压缩。尚未实现在高对比度场景下的局部色调映射（Local Tone Mapping）。 |
-| **11** | **边缘锐化 (USM)** | ❌ | 未引入非锐化掩蔽处理。图像呈现镜头原生的光学 MTF 特性，整体观感偏软但无过度处理的“伪影”。 |
-| **12** | **编码与存储** | ✅ | 封装 C++ 输出的 `Bitmap`，交由 `androidx.heifwriter` 或标准 JPEG 编码器压缩，并组合元数据生成完整 EXIF 写入媒体库。 |
-
-### Phase 3: 图像显影与去马赛克 (Core Demosaicing)
-核心引擎提供 10 种顶级全功能去马赛克算法与多种实验性简单处理模式，决定最终成片的纹理细节、锐度与摩尔纹表现。
-
-#### 高级去马赛克算法 (Advanced Demosaicing)
-| 算法名称 | 速度 | 质量 | 功能描述与适用场景 |
-| :--- | :--- | :--- | :--- |
-| **Fast** | 极快 | 低 | 基础双线性插值。直接取周边像素平均。计算极快，但边缘模糊严重，会出现拉链般彩色锯齿。适合极速预览。 |
-| **HPHD** | 快 | 中 | 基于色相平滑过渡的高性能定向插值（移动端优化）。减少了大块伪彩，但精细纹理稍显发虚。 |
-| **RCD** | 中 | 极高 | **默认首选**。致力于减少摩尔纹的现代算法。拍摄衣服布料、屏幕等规律条纹时表现极佳，边缘自然。 |
-| **LMMSE** | 中 | 高 | 线性最小均方误差。自带极强数学统计与降噪特性。极度适合高 ISO 充满噪点的暗光夜景拍摄。 |
-| **EAHD** | 中 | 中高 | 增强型 AHD。改进了原版算法，进一步提升边缘对比度并减少虚影。 |
-| **DCB** | 中 | 高 | 定向条件偏差校正。在边缘检测上深度改良，针对极细直线、高频纹理保留极好，显著抑制拉链纹。 |
-| **IGV** | 中 | 高 | 迭代梯度变量插值。基础梯度算法，插值时考虑边缘走向，处理精细重复纹理（如织物）表现优异。 |
-| **AMaZE** | 慢 | 顶级 | **画质天花板**。使用多尺度结构张量并自带“消拉链效应”迭代。榨干细小毛发纹理，彻底消除摩尔纹。 |
-
-#### 效果预览 (Demosaic Preview)
-| Fast | HPHD | IGV | EAHD |
-| :---: | :---: | :---: | :---: |
-| ![Fast](docs/image/Fast.jpg) | ![HPHD](docs/image/HPHD.jpg) | ![IGV](docs/image/IGV.jpg) | ![EAHD](docs/image/EAHD.jpg) |
-| **LMMSE** | **DCB** | **RCD** | **AMaZE** |
-| ![LMMSE](docs/image/LMMSE.jpg) | ![DCB](docs/image/DCB.jpg) | ![RCD](docs/image/RCD.jpg) | ![AMaZE](docs/image/AMaZE.jpg) |
-
-#### 实验性简单处理模式 (Experimental Simple Modes)
-| 模式名称 | 逻辑 | 处理逻辑与适用场景 |
-| :--- | :---: | :--- |
-| **RGB通道** | `RGB Separation` | 四通道分屏预览（RGB/R/G/B），用于观察通道差异与算法调试。 |
-| **原始拜尔** | `Raw Bayer` | 原始 Bayer 数据直读，保留单色网格状数据，用于导出未插值的物理形态。 |
-| **灰度 (Mono)**| `Grayscale` | 2x2 邻域亮度平均。直接输出标准黑白影像，抛开色彩干扰，提高锐度。 |
-| **亮度 (Luma)**| `Luminance` | 提取绿色通道代表亮度（2x2 求和），实现 **4倍感光度提升**。 |
-| **4合1 (Bin4)** | `2x2 Binning` | 2x2 同通道平均。降噪提升锐度，牺牲分辨率换取常规环境纯净度。 |
-| **9合1 (Bin9)** | `3x3 Binning` | 3x3 同通道平均。牺牲分辨率换取较高环境纯净度。 |
-| **16合1 (Bin16)**| `4x4 Binning` | 4x4 同通道平均。牺牲分辨率换取极高环境纯净度。 |
-| **4倍亮度** | `Bin4 Sum` | 4x4 同通道求和。**极大幅度感光提升**，用于极限纯黑环境识别。 |
-
-#### 效果预览 (Simple Modes Preview)
-| RGB通道 | 原始拜尔 | 灰度 | 亮度 |
-| :---: | :---: | :---: | :---: |
-| ![RGB通道](docs/image/RGB通道.jpg) | ![原始拜尔](docs/image/原始拜尔.jpg) | ![灰度](docs/image/灰度.jpg) | ![亮度](docs/image/亮度.jpg) |
-| **4合1** | **9合1** | **16合1** | **4倍亮度** |
-| ![4合1](docs/image/4合1.jpg) | ![9合1](docs/image/9合1.jpg) | ![16合1](docs/image/16合1.jpg) | ![4倍亮度](docs/image/4倍亮度.jpg) |
-
-### Phase 4: 色彩空间与后期处理 (Color & Post-processing)
-*   **高光恢复 (Highlight Recovery)**：应用自适应渠道窃取算法，通过邻域纹理转移，修复单一通道提前饱和导致的过曝偏紫现象。
-*   **色彩校正 (CCM)**：提取设备内置 3x3 颜色校正矩阵，将传感器色彩空间映射至标准 **sRGB** 或宽色域 **Display P3**。
-*   **色调映射 (Tonemapping)**：应用 ACES-like 拟合曲线与线性 soft-clip，动态压缩防止高光硬剪裁。
-*   *(规划中) 噪点抑制 (NR) & 锐化 (USM)*：为保留最真实的光学原始状态，目前未施加额外的空域/频域降噪及 USM 锐化。
-
-### Phase 5: 结果固化与元数据注入 (Finalization & Storage)
-*   **多格式并行编码**：将浮点 RGB 编码为标准 JPEG 或高压缩率 8-bit HEIF。
-*   **EXIF 深度注入**：读取 `SENSOR_INFO_PHYSICAL_SIZE` 结合焦距计算等效 35mm 视角。通过在内存构建虚拟 1x1 JPG 提取 `0xFFE1` (APP1) 段，将实时换算的 `ShutterSpeedValue` 与 `ApertureValue` 精确注入最终成片。
-*   **文件存储**：自动生成 `yyyyMMdd_HHmmss_SSS.[ext]` 毫秒级时间戳，防连拍重名，安全存入 `/DCIM/wCam/` 目录。支持 RAW (DNG)、JPG、HEIC 格式输出。
+| 模块 | 状态 |
+| --- | --- |
+| RAW 拍摄（保存 DNG） | 可用 |
+| RAW → 去马赛克 → JPG / HEIF | 可用（JPG 管线已在 vivo V2509A 真机验证；HEIF 走系统 `HeifWriter`，未逐项回归） |
+| JPG 直出（ISP YUV/P010 → JPG，跳过去马赛克） | 可用 |
+| 高速连拍 | 可用 |
+| RAW 录制 / 视频录制 / 高速视频 | **占位**：模式面板里有入口并标注「开发中」，没有录制实现（无 MediaRecorder / MediaCodec 代码） |
+| 设置：RAW/JPG/HEIF 多选、JPG 质量、色度采样 444/422/420、色域降噪 0–100 | 可用 |
+| 单元测试 | 16 个 JVM 单元测试，仅覆盖纯函数工具（文件名、方向、参数解析、格式判断）；采集链路与 native 代码无自动化测试 |
 
 ---
 
-## ⚙️ 动态设备配置驱动 (JSON Configuration)
-### 目前仅适配 vivo x300 和 Redmi Note 12 Turbo 俩款机型。
-为了解决安卓设备底层 Camera API 接口碎片的难题，wCam 使用了 `configs.json` 驱动机制。  
-应用启动时会自动检测设备型号。直接读取配置策略文件，实现免代码修改适配：
-*   识别设备真实的物理镜头数量及调用逻辑。
-*   自动筛选支持 RAW 格式输出的硬件接口。
-*   修正厂家非标准镜头排列，正确映射“主摄”、“超广角”等 UI 标签。
+## 功能概览
+
+### 拍摄模式
+
+1. **RAW 拍摄**：Camera2 RAW_SENSOR 流 → 自研色彩管线（黑电平、白平衡、CCM/色域映射、镜头阴影、高光恢复、色调映射等）→ JPG / HEIF；同时可用 `DngCreator` 保存原始 DNG。
+2. **JPG 直出**：不请求 RAW；ImageReader 接收 ISP 输出的 `YCBCR_P010`（10-bit YUV，设备支持时优先）或 `YUV_420_888`，NDK 转 RGB 后保存 JPG。
+3. **高速连拍**：使用 repeating still-capture request 连续取帧。
+4. **RAW 录制 / 视频录制 / 高速视频**：仅界面占位，未实现。
+
+### 拍摄与交互
+
+- 手动参数条：EV、白平衡（开尔文）、ISO、快门速度、手动对焦；支持自动/手动切换。
+- 手势：点击对焦/测光、长按 AE/AF 锁定、双指缩放、参数条滑动调整。
+- 闪光灯（关闭/单次/常亮）、构图网格、裁剪比例框（4:3 等）、变焦。
+- 直方图（GPU/CPU 采样显示）、水印（内部/外部、时间/参数/算法/自定义文本）。
+- 定时拍摄、间隔拍摄、连续自动拍摄、长时间拍摄黑屏防烧屏。
+- 多镜头切换（按机型配置）。
+
+### 设置项（默认值以 `PreferenceManager` 与 `SettingsActivity` 为准）
+
+| 设置项 | 取值 / 默认 | 说明 |
+| --- | --- | --- |
+| 保存格式 | RAW / JPG / HEIF 多选，默认 JPG | 选择 RAW 或 HEIF 时会自动退出「JPG 直出」与「连拍」模式 |
+| 图像质量 | 0–100，默认 95 | 同时用于 JPG 与 HEIF 编码 |
+| 色度采样 | 444 / 422 / 420，默认 **444** | 仅作用于 JPG，由自研 JPEG 编码器实现 |
+| 色域降噪 | 0–100，默认 **10** | 仅作用于 JPG：驱动前对 Cb/Cr 色度平面做盒式模糊降噪 |
+| 相机直出 JPG | 开关，默认关 | 打开后强制输出格式为 JPG（ISP 直出） |
+| 保存地理位置 | 开关，默认开 | 写入 EXIF GPS |
+| 光学防抖（OIS） | 开关，默认**开** | 在 RAW / JPG 直出模式下按设备能力下发（设备不支持时自动忽略） |
+| 处理方式 | 简单处理 / 去马赛克 | 简单处理：RGB通道、原始拜尔、灰度、亮度、4合1、9合1、16合1、4倍亮度；去马赛克：AMaZE、RCD、DCB、LMMSE、EAHD、AHD、VNG4、IGV、HPHD、Fast |
+| 编码方式 | 线性 / 伽马，默认伽马 | 预览着色器与 RAW 出图的高光/线性化路径 |
+| 动态范围 | 有限 / 全部，默认有限 | RAW 管线归一化策略 |
+| 直方图 | 开关，默认关 | 主界面悬浮直方图 |
+| 水印 | 无 / 内部 / 外部，默认无 | 内部/外部水印位置与文本选项 |
+| 相机详细参数 | 按钮 | 读取设备各相机 ID 的完整特性并保存为 TXT |
 
 ---
 
-## 📂 项目结构
+## 设备支持
 
-```text
-wCam/
-├── app/
-│   ├── src/main/cpp/             # NDK 核心算法层 (C++)
-│   │   ├── demosaic/             # 顶级去马赛克算法库 (AMaZE, RCD, DCB, etc.)
-│   │   ├── native-lib.cpp        # JNI 接口、Bayer 预处理与图像分发逻辑
-│   │   ├── histogram.cpp         # GPU 加速实时直方图统计算法
-│   │   └── CMakeLists.txt        # NDK 编译配置
-│   ├── src/main/java/com/example/wcam
-│   │   ├── camera/               # 相机底层核心逻辑 (Camera2 API)
-│   │   │   ├── CameraCoordinator.kt # 相机生命周期与流程调度
-│   │   │   ├── CaptureManager.kt    # 拍摄分发、预闪状态机、快门锁
-│   │   │   ├── CaptureProcessor.kt  # 显影流程驱动与多格式编码
-│   │   │   ├── DemosaicEngine.kt    # NDK 引擎接口与位图生成
-│   │   │   ├── PhotoParamMapper.kt  # 物理参数（ISO/快门/WB）推算逻辑
-│   │   │   └── RawMediaStore.kt     # RAW 存储与 EXIF APP1 元数据管理
-│   │   ├── ui/                   # 自定义交互控件与界面
-│   │   ├── viewmodel/            # 业务数据流 (Jetpack ViewModel)
-│   │   ├── util/                 # 工具类 (日志、权限管理)
-│   │   ├── MainActivity.kt       # 应用入口
-│   │   └── PreferenceManager.kt  # 设置及 JSON 配置存储管理
-│   └── build.gradle.kts          # App 级构建配置
-├── build.gradle.kts              # 项目级构建配置
-└── README.md                     # 项目说明文档
+> **再次强调：本项目只针对当前这一台手机 + 当前系统软件版本做过开发验证：vivo V2509A，系统版本 `PD2509E_A_16.0.30.28.W10`（Android 16 / Funtouch OS 16.0），系统构建时间 2026-10-20 20:52:37 CST。**
+> 这是个人玩具项目，**连这套组合也不保证一定能用**；**更新手机系统（升级或降级）后也可能用不了**。其他机型或其他系统版本上可能装得上、跑得起来，但**能用不一定好用**。
+
+设备差异配置在 `app/src/main/assets/configs.json` 中：
+
+| 机型 | 系统软件版本 / 时间 | 适配 / 验证状态 | 镜头与说明 |
+| --- | --- | --- | --- |
+| `V2509A`（vivo） | 版本号 **`PD2509E_A_16.0.30.28.W10`**（Android 16 / Funtouch OS 16.0，SDK 36）；构建时间 **2026-10-20 20:52:37 CST**（incremental `compiler261020205104`） | 唯一适配对象（开发机）；曾在该版本上验证启动、预览、拍照、广角/长焦切换、JPG 色度采样（444/422/420），但**不保证始终可用** | 前置 / 广角 / 主摄 / 长焦；vivo 把物理镜头同时暴露为独立相机 ID（2=主摄、3=长焦≈2x、4=广角），这些镜头直接用各自相机 ID 打开 |
+
+**未适配的机型/系统版本**：其他品牌、其他型号，以及同型号但系统软件版本不同的情况（含系统更新后的新版），均未验证，只是回退到 `default_config`；能不能用取决于厂商 HAL 与系统实现，属于「能用但不一定好用」。
+
+**vivo / MTK 注意点**：向 `OutputConfiguration` 写入 `physicalCameraId` 会触发厂商 `camerahalserver` 在 MTK featurepipe 中 SIGSEGV，因此当前代码不设置物理流 ID，只按逻辑/独立相机 ID 打开。镜头切换依赖当前机型把物理相机作为独立 ID 暴露。
+
+---
+
+## 架构概览
+
+详细流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。核心链路：
+
+```
+Camera2 (CameraDevice / CaptureSession)
+  ├─ 预览：PreviewGlRenderer（OES 纹理 + GL 视口 → TextureView）
+  └─ 拍照：
+       ├─ RAW 流 → CaptureManager → CaptureProcessor / DemosaicEngine(JNI)
+       │        └─ demosaic C++ → 8-bit ARGB (JPG) / RGBA_F16 P3 (HEIF)
+       │        └─ 自研 baseline JPEG 编码器（444/422/420 + 色度降噪）
+       └─ JPG 直出：ISP YUV/P010 → nativeYuvToBitmap → JPG
+```
+
+源码目录：
+
+```
+app/src/main/java/com/example/wcam/
+├── MainActivity.kt          主界面与交互编排（仍偏大，暂不做重构）
+├── PreferenceManager.kt     设置持久化
+├── camera/                  Camera2 协调、会话、采集、处理、原生引擎封装
+├── ui/                      各类控制器、设置页、预览渲染、直方图
+├── util/                    配置读取、权限、文件日志
+└── viewmodel/CameraViewModel.kt
+app/src/main/cpp/
+├── native-lib.cpp           JNI 入口：RAW 处理、YUV→Bitmap、直方图
+├── jpeg_encoder.cpp         自研 baseline JPEG 编码器（色度采样 + 降噪）
+├── histogram.cpp
+└── demosaic/                去马赛克与简单处理算法实现（简化版本，见下）
+app/src/main/assets/configs.json
 ```
 
 ---
 
-## ⚠️ 已知限制与风险
+## 已知限制（如实说明）
 
-1.  **内存占用较高**：12MP 的 16-bit 显影缓冲区将占用约 48MB 内存，极限高频连拍下可能会导致内存溢出 (OOM)。
-2.  **纯 CPU 处理延迟**：去马赛克算法全依赖 CPU 浮点运算。在运行顶级复杂算法（如 AMaZE）处理 1200 万像素图像时，约需耗时 1~2 秒。
-3.  **部分机型色彩兼容**：未完全适配的机型如无法正确解析硬件 `WhiteLevel` 阈值，可能会在强光下出现全绿或全紫色调的渲染异常。
+1. **个人玩具项目**：只针对当前手机 vivo V2509A + 当前系统软件版本 `PD2509E_A_16.0.30.28.W10`（Android 16，构建时间 2026-10-20 20:52:37 CST）做过开发验证；**连这套组合也不保证一定能用**，系统更新后也可能用不了。其他机型/系统版本上能用但不保证好用，遇到问题不承诺修复。
+2. **去马赛克算法是简化实现**：`native-lib.cpp` 中 10 个去马赛克选项共享同一套简化结构（方向性绿插值 + 色差/比值恢复及局部加权变体），`AMaZE/RCD/AHD/VNG4/HPHD` 等是精简版，不等同于同名的完整参考算法；画质和抗伪色能力以真机样张为准。
+3. **视频/录像未实现**：三个录制模式只是占位。
+4. **色域降噪与色度采样只作用于 JPG**；HEIF 由系统 `HeifWriter` 编码，不受这两个选项影响。JPG 色度采样由自研编码器实现，而不是 Skia `Bitmap.compress`。
+5. **内存占用较高**：RAW 管线一次处理整幅 12MP 图像，并对部分算法额外分配临时缓冲；依赖 `largeHeap` 与手机内存。
+6. **测试覆盖薄**：目前只有 16 个纯函数单元测试，不覆盖 Camera2 会话、采集队列、native 算法与 JPEG 编码器；改动这些路径需要真机回归。
+7. **构建环境依赖本机 Android SDK/NDK/CMake**：若 SDK 路径含非 ASCII 字符，本机 CMake 配置阶段可能异常；详见「构建」一节。
+8. 项目当前未声明开源许可证，请以仓库所有者的授权为准。
 
 ---
 
-## 🛠 编译与开发指南
+## 构建与打包
 
-本项目由 **gemini-3-flash-preview** (AI Agent) 驱动开发构建。
-*   **开发环境**: Android Studio (2026.1.1+)
-*   **C++ 工具链**: NDK 28.2.13676358
-*   **构建系统**: Gradle 8.0+ (Kotlin DSL)
-*   **环境依赖**: 请务必在项目的 `local.properties` 文件中正确配置 `sdk.dir` 与 `ndk.dir` 绝对路径。
+### 环境要求
 
-> **⚖️ 免责声明**：本项目仅供学术交流、数字信号处理研究与移动端 ISP 开发参考，不提供任何技术承诺与商业化支持。
+- JDK 21（推荐 Android Studio 自带 JBR）
+- Android SDK：`compileSdk 37`，`minSdk 28`，`targetSdk 35`
+- NDK `28.2.13676358`，CMake `3.22.1`
+- Gradle Wrapper `9.4.1`，Android Gradle Plugin `9.2.1`
+
+### 常规命令
+
+```bash
+# Debug APK
+./gradlew :app:assembleDebug
+
+# Release APK（默认未签名）
+./gradlew :app:assembleRelease
+```
+
+`app/build.gradle.kts` 的 Release 构建未配置 `signingConfig`，因此 `assembleRelease` 产出的是未签名包。对外分发时需使用自己的 keystore 签名（示例）：
+
+```bash
+zipalign -p -f 4 app-release-unsigned.apk aligned.apk
+apksigner sign --ks <keystore.jks> --ks-key-alias <alias> \
+  --out wcam-1.1.2-release-signed.apk aligned.apk
+apksigner verify --print-certs wcam-1.1.2-release-signed.apk
+```
+
+- 签名 keystore 与 APK 产物不入库：`apk/` 已加入 `.gitignore`，签名密钥由维护者本地保管。
+- 产物建议按 `wcam-<versionName>-release-signed.apk` 命名。
+
+### 本机环境备注
+
+当前开发机曾遇到 CMake 3.22.1 在含非 ASCII 字符的 SDK 路径下配置阶段崩溃（`0xC0000409`），与项目源码无关。可把工程复制到纯 ASCII 路径构建，或用 NDK clang++ 手工编译 `app/src/main/cpp` 下全部源文件后用预编译 `jniLibs` 打包；正常环境直接用 Gradle 即可。
+
+### 测试
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+---
+
+## 版本号规则
+
+采用 **SemVer 风格** 的三段式版本：`MAJOR.MINOR.PATCH`
+
+- `versionName = "${MAJOR}.${MINOR}.${PATCH}"`
+- `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`
+
+递增规则：
+
+| 段 | 何时递增 | 示例 |
+| --- | --- | --- |
+| MAJOR | 不兼容变更、核心数据/接口大改或里程碑级产品形态 | 1.x.x → 2.0.0 |
+| MINOR | 向下兼容的新功能、新设置项、新机型适配 | 1.0.0 → 1.1.0 |
+| PATCH | 纯问题修复、默认值/构建/文档/打包调整 | 1.1.0 → 1.1.1 |
+
+- `versionName` 与 `versionCode` 以 `app/build.gradle.kts` 为唯一来源，必须同时修改。
+- 预发布版本可以在 `versionName` 追加 `-rc.N` / `-beta.N`，但 `versionCode` 仍按上面的公式计算并在同段内不大于正式发布。
+- 每次发布：更新 `versionCode`/`versionName` → 更新 [CHANGELOG.md](CHANGELOG.md) → 同步签名打包 → 验证 `aapt2 dump badging` 的版本号。
+- **1.1.0** 是首个按该规则发布的版本；**1.1.1 / 10101** 为 OIS 默认值调整（PATCH 级）；当前 **1.1.2 / 10102** 为文档措辞修订（PATCH 级）。
+
+---
+
+## 历史记录
+
+- 逐条提交历史见 `git log`。
+- 面向用户的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+- 技术架构与流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

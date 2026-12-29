@@ -25,6 +25,8 @@ class PreferenceManager(context: Context) {
         const val KEY_GRID_VISIBLE = "grid_visible"
         const val KEY_HISTOGRAM_VISIBLE = "histogram_visible"
         const val KEY_IMAGE_QUALITY = "image_quality"
+        const val KEY_CHROMA_SUBSAMPLING = "chroma_subsampling" // "444"(default), "422", "420"
+        const val KEY_CHROMA_DENOISE = "chroma_denoise" // 0..100, default 10
         const val KEY_DEMOSAIC_ALGO = "demosaic_algo"
         const val KEY_IS_PHOTO_MODE = "is_photo_mode"
         const val KEY_PHOTO_RATIO = "photo_ratio"
@@ -37,6 +39,12 @@ class PreferenceManager(context: Context) {
         const val KEY_ZOOM_SCALE = "zoom_scale"
         const val KEY_AUTO_BLACK_SCREEN = "auto_black_screen"
         const val KEY_ENCODING_MODE = "settings_encoding_mode" // "Linear" or "Gamma"
+        const val KEY_DYNAMIC_RANGE = "settings_dynamic_range" // "Limited" or "Full"
+        const val KEY_OIS_ENABLED = "settings_ois_enabled"
+        const val KEY_JPEG_SOURCE = "settings_jpeg_source" // "Demosaic" or "Direct"
+        const val KEY_BURST_FORMAT = "burst_format" // "JPG" or "RAW"
+        const val KEY_BURST_ENABLED = "burst_enabled"
+        const val KEY_CURRENT_MODE = "current_mode_index"
 
         // Manual Param Keys
         const val KEY_PARAM_EV_AUTO = "param_ev_auto"

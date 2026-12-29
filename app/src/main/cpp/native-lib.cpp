@@ -18,7 +18,7 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
         jfloatArray shadingMapArray, jint smWidth, jint smHeight,
         jint bayerPattern, jint blackLevel, jint whiteLevel, jfloat lscStrength,
         jint cropLeft, jint cropTop, jint cropWidth, jint cropHeight, jint rotation,
-        jboolean highBitDepth, jboolean useLinear) {
+        jboolean highBitDepth, jboolean useLinear, jboolean useNRLab, jboolean useFullDynamicRange) {
 
     init_lut();
     uint8_t* rawData = (uint8_t*)env->GetDirectBufferAddress(buffer);
@@ -65,9 +65,34 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
     p.maxDistSq = p.opticalCenterX * p.opticalCenterX + p.opticalCenterY * p.opticalCenterY;
     p.highBitDepth = highBitDepth;
     p.useLinear = useLinear;
+    p.useNRLab = useNRLab;
+    p.useFullDynamicRange = useFullDynamicRange;
 
     float diff = (float)(whiteLevel - blackLevel);
     p.normFactor = (diff > 0) ? (1.0f / diff) : 1.0f;
+    p.highlightRecoveryThreshold = 0.85f;
+
+    // --- Full Dynamic Range scaling (Capture only) ---
+    if (useFullDynamicRange) {
+        float globalPeak = 1.0f;
+        int skip = 8; // Downsample for speed
+        for (int y = 0; y < height; y += skip) {
+            for (int x = 0; x < width; x += skip) {
+                float val = get_raw(p, x, y);
+                int c = get_channel_type(x, y, p.bayerPattern);
+                float valWB = val * wb[c];
+                if (valWB > globalPeak) globalPeak = valWB;
+            }
+        }
+        // Safety margin for CCM boost (approximate)
+        globalPeak *= 1.2f;
+        if (globalPeak > 1.0f) {
+            float scalingFactor = (1.0f / globalPeak);
+            p.normFactor *= scalingFactor;
+            p.highlightRecoveryThreshold = 0.85f * scalingFactor;
+            LOGD("Full Dynamic Range enabled. Peak: %.2f, New Thresh: %.4f", globalPeak, p.highlightRecoveryThreshold);
+        }
+    }
 
     p.hasCombinedCCM = false;
     if (ccm != nullptr && (ccm[0] != 0.0f || ccm[4] != 0.0f)) {
@@ -307,4 +332,68 @@ Java_com_example_wcam_camera_DemosaicEngine_nativeProcess(
     env->ReleaseFloatArrayElements(wbGainsArray, wb, JNI_ABORT);
     env->ReleaseFloatArrayElements(ccmArray, ccm, JNI_ABORT);
     if (sm) env->ReleaseFloatArrayElements(shadingMapArray, sm, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_wcam_camera_DemosaicEngine_nativeYuvToBitmap(
+        JNIEnv* env, jobject thiz,
+        jobject yBuf, jint yStride,
+        jobject uBuf, jint uStride,
+        jobject vBuf, jint vStride,
+        jint width, jint height, jint format,
+        jobject outputBuffer) {
+
+    uint8_t* yData = (uint8_t*)env->GetDirectBufferAddress(yBuf);
+    uint8_t* uData = (uint8_t*)env->GetDirectBufferAddress(uBuf);
+    uint8_t* vData = (uint8_t*)env->GetDirectBufferAddress(vBuf);
+    uint32_t* out = (uint32_t*)env->GetDirectBufferAddress(outputBuffer);
+
+    if (yData == nullptr || uData == nullptr || vData == nullptr || out == nullptr) return;
+
+    // YCBCR_P010 is 0x36. It's a 10-bit YUV 4:2:0 semi-planar format.
+    // Each component is stored as a 16-bit value, MSB-aligned.
+    bool isP010 = (format == 0x36);
+
+    #pragma omp parallel for schedule(dynamic, 16)
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            int yy, uu, vv;
+            if (isP010) {
+                // P010: Y is 16-bit MSB-aligned.
+                uint16_t* yPtr = (uint16_t*)(yData + y * yStride);
+                yy = yPtr[x] >> 8; // Downsample 10-bit to 8-bit
+
+                // UV is interleaved: U, V, U, V...
+                int uvY = y / 2;
+                int uvX = (x / 2) * 2;
+                uint16_t* uvPtr = (uint16_t*)(uData + uvY * uStride);
+                uu = uvPtr[uvX] >> 8;
+                vv = uvPtr[uvX + 1] >> 8;
+            } else {
+                // Assume YUV_420_888 or similar 8-bit format
+                yy = yData[y * yStride + x];
+
+                // For YUV_420_888, planes 1 and 2 usually have U and V.
+                // Depending on the implementation, they might be interleaved or separate.
+                // We'll assume the simple case for now.
+                uu = uData[(y / 2) * uStride + (x / 2)];
+                vv = vData[(y / 2) * vStride + (x / 2)];
+            }
+
+            // Simple YUV to RGB conversion (sRGB BT.601)
+            int c = yy - 16;
+            int d = uu - 128;
+            int e = vv - 128;
+
+            int r = (298 * c + 409 * e + 128) >> 8;
+            int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+            int b = (298 * c + 516 * d + 128) >> 8;
+
+            r = std::max(0, std::min(255, r));
+            g = std::max(0, std::min(255, g));
+            b = std::max(0, std::min(255, b));
+
+            out[y * width + x] = 0xFF000000 | (b << 16) | (g << 8) | r;
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package com.example.wcam.camera
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.hardware.camera2.*
 import android.media.Image
@@ -53,6 +54,7 @@ class CaptureManager(
     }
 
     private val pendingRawImages = ConcurrentHashMap<Long, Image>()
+    private val pendingJpegImages = ConcurrentHashMap<Long, Image>()
     private val pendingCaptureResults = ConcurrentHashMap<Long, TotalCaptureResult>()
     private val captureStartTimeMap = ConcurrentHashMap<Long, Long>()
 
@@ -63,74 +65,101 @@ class CaptureManager(
     private val MAX_PENDING_TASKS = 12 // Increased for high-end devices with 16GB+ RAM
     private val pendingTaskCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-    fun capturePhoto(camera: CameraDevice, session: CameraCaptureSession, previewSurface: Surface?) {
-        if (isCaptureInProgress) return
-        if (pendingTaskCount.get() >= MAX_PENDING_TASKS) {
-            Log.w("CaptureManager", "Too many pending tasks, dropping capture request")
-            return
-        }
-        
-        val shutterNanos = calculateShutterNanos()
-        isCaptureInProgress = true
-        listener.onCaptureStarted(shutterNanos)
+    @Volatile
+    private var isContinuousBurstActive = false
 
-        val captureStartTime = System.currentTimeMillis()
-        
-        val captureAction = {
-            try {
-                val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                    cameraManager.rawImageReader?.surface?.let { addTarget(it) }
-                    previewSurface?.let { addTarget(it) }
-                    setTag(captureStartTime)
-                    
-                    PhotoParamMapper.applyPhotoParamsToRequest(
-                        builder = this,
-                        state = listener.getPhotoParamState(),
-                        capabilities = listener.getCameraCapabilities(),
-                        fallbackAutoIso = listener.getPreviewAutoValues().iso,
-                        fallbackAutoShutterNanos = listener.getPreviewAutoValues().shutterNanos,
-                        isStream = false
-                    )
-                    
-                    listener.getFlashMode().applyToRequest(this, isStillCapture = true)
-                    
-                    val zoomRatio = listener.getZoomRatio()
-                    val chars = listener.getActiveCameraCharacteristics()
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio)
-                    } else {
-                        chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { rect ->
-                            val cropW = (rect.width() / zoomRatio).toInt()
-                            val cropH = (rect.height() / zoomRatio).toInt()
-                            val left = (rect.width() - cropW) / 2
-                            val top = (rect.height() - cropH) / 2
-                            set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
-                        }
-                    }
+    /** Build a still-capture request from shared params (used by single & burst) */
+    private fun buildCaptureRequest(camera: CameraDevice, previewSurface: Surface?, tag: Long): CaptureRequest.Builder {
+        return camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+            if (!isDirectMode) cameraManager.rawImageReader?.surface?.let { addTarget(it) }
+            cameraManager.jpegImageReader?.surface?.let { addTarget(it) }
+            previewSurface?.let { addTarget(it) }
+            setTag(tag)
+            PhotoParamMapper.applyPhotoParamsToRequest(this,
+                listener.getPhotoParamState(), listener.getCameraCapabilities(),
+                listener.getPreviewAutoValues().iso, listener.getPreviewAutoValues().shutterNanos, false)
+            listener.getFlashMode().applyToRequest(this, isStillCapture = true)
+            val zoomRatio = listener.getZoomRatio()
+            val chars = listener.getActiveCameraCharacteristics()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio)
+            } else chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { rect ->
+                val cw = (rect.width() / zoomRatio).toInt(); val ch = (rect.height() / zoomRatio).toInt()
+                val l = (rect.width() - cw) / 2; val t = (rect.height() - ch) / 2
+                set(CaptureRequest.SCALER_CROP_REGION, Rect(l, t, l + cw, t + ch))
+            }
+            set(CaptureRequest.JPEG_ORIENTATION, CaptureOrientationCalculator.captureRotation(
+                listener.getSensorOrientation(), listener.getLensFacing(), listener.getDeviceRotationDegrees()).degrees)
+            
+            // Apply NOISE_REDUCTION_MODE_OFF as requested
+            set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
+            // Also turn off Edge Enhancement for a more "raw" look from YUV
+            set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
 
-                    set(
-                        CaptureRequest.JPEG_ORIENTATION,
-                        CaptureOrientationCalculator.captureRotation(
-                            sensorOrientation = listener.getSensorOrientation(),
-                            lensFacing = listener.getLensFacing(),
-                            deviceRotationDegrees = listener.getDeviceRotationDegrees(),
-                        ).degrees
-                    )
+            // Apply OIS if enabled and in RAW or Direct JPG mode
+            val isOisEnabled = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
+            val currentMode = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+            // 0: RAW拍摄, 1: JPG直出
+            if (isOisEnabled && (currentMode == 0 || currentMode == 1)) {
+                val oisModes = chars?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                if (oisModes != null && oisModes.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
+                    set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
                 }
-
-                val startTime = System.currentTimeMillis()
-                builder.setTag(startTime)
-                Log.d("CaptureTimer", "[$startTime] Shutter pressed, submitting request...")
-
-                session.stopRepeating()
-                session.capture(builder.build(), stillCaptureCallback, backgroundHandler)
-            } catch (e: Exception) {
-                FileLogger.e("CaptureManager", "Capture failed", e)
-                finishWithError("拍照失败")
+            } else {
+                set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
             }
         }
+    }
 
-        captureAction()
+    fun capturePhoto(camera: CameraDevice, session: CameraCaptureSession, previewSurface: Surface?) {
+        if (isCaptureInProgress) return
+        if (pendingTaskCount.get() >= MAX_PENDING_TASKS) { Log.w("CaptureManager", "Too many pending tasks"); return }
+        isCaptureInProgress = true
+        listener.onCaptureStarted(calculateShutterNanos())
+        val tag = System.currentTimeMillis()
+        try {
+            val builder = buildCaptureRequest(camera, previewSurface, tag)
+            Log.d("CaptureTimer", "[$tag] Shutter pressed")
+            session.stopRepeating()
+            session.capture(builder.build(), stillCaptureCallback, backgroundHandler)
+        } catch (e: Exception) { FileLogger.e("CaptureManager", "Capture failed", e); finishWithError("拍照失败") }
+    }
+
+    /** Continuous burst via setRepeatingRequest (hold-to-burst) */
+    fun startContinuousBurst(camera: CameraDevice, session: CameraCaptureSession, previewSurface: Surface?) {
+        if (isCaptureInProgress) return
+        isCaptureInProgress = true
+        isContinuousBurstActive = true
+        try {
+            val builder = buildCaptureRequest(camera, previewSurface, System.currentTimeMillis())
+            Log.d("CaptureManager", "[BURST] Starting continuous burst")
+            session.stopRepeating()
+            session.setRepeatingRequest(builder.build(), burstRepeatingCallback, backgroundHandler)
+        } catch (e: Exception) { FileLogger.e("CaptureManager", "Burst start failed", e); finishWithError("连拍启动失败") }
+    }
+
+    /** Stop burst and restore preview */
+    fun stopContinuousBurst(session: CameraCaptureSession?, previewBuilder: CaptureRequest.Builder?, handler: Handler?) {
+        Log.d("CaptureManager", "[BURST] Stopping burst")
+        isContinuousBurstActive = false
+        isCaptureInProgress = false
+        if (session != null && previewBuilder != null && handler != null) {
+            try { session.setRepeatingRequest(previewBuilder.build(), null, handler) }
+            catch (e: Exception) { Log.e("CaptureManager", "Preview resume failed", e) }
+        }
+    }
+
+    private val burstRepeatingCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val sensorTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L
+            pendingCaptureResults[sensorTimestamp] = result
+            captureStartTimeMap[sensorTimestamp] = request.tag as? Long ?: System.currentTimeMillis()
+            processPendingCaptures()
+        }
+        override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+            Log.e("CaptureManager", "Burst frame failed: ${failure.reason}")
+        }
     }
 
     private fun calculateShutterNanos(): Long {
@@ -171,9 +200,15 @@ class CaptureManager(
         processPendingCaptures()
     }
 
+    fun onJpegImageAvailable(image: Image) {
+        pendingJpegImages[image.timestamp] = image
+        processPendingCaptures()
+    }
+
     private fun processPendingCaptures() {
         val chars = listener.getActiveCameraCharacteristics() ?: return
         
+        // Process RAW-based captures (keep existing flow)
         for (timestamp in pendingRawImages.keys()) {
             val image = pendingRawImages[timestamp]
             val result = pendingCaptureResults[timestamp]
@@ -184,18 +219,36 @@ class CaptureManager(
                 pendingCaptureResults.remove(timestamp)
                 captureStartTimeMap.remove(timestamp)
                 
-                dispatchCaptureTask(image, result, chars, wallTime)
+                dispatchRawCaptureTask(image, result, chars, wallTime)
+            }
+        }
+        
+        // Process Direct JPEG captures (separate path, uses JPEG from ISP)
+        for (timestamp in pendingJpegImages.keys()) {
+            val image = pendingJpegImages[timestamp]
+            val result = pendingCaptureResults[timestamp]
+            val wallTime = captureStartTimeMap[timestamp]
+            
+            if (image != null && result != null && wallTime != null) {
+                pendingJpegImages.remove(timestamp)
+                pendingCaptureResults.remove(timestamp)
+                captureStartTimeMap.remove(timestamp)
+                
+                dispatchDirectJpegTask(image, result, chars, wallTime)
             }
         }
     }
 
-    private fun dispatchCaptureTask(image: Image, result: TotalCaptureResult, chars: CameraCharacteristics, wallTime: Long) {
+    private fun dispatchRawCaptureTask(image: Image, result: TotalCaptureResult, chars: CameraCharacteristics, wallTime: Long) {
         val formatString = preferenceManager.getString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
         val formats = formatString.split(",").filter { it.isNotEmpty() }.toSet()
         
         // 关键点：在分发任务给线程池的一瞬间，立即释放快门锁，让用户可以进行下一次拍摄
-        isCaptureInProgress = false
-        listener.onReadyToResumePreview()
+        // (skip during continuous burst — stopBurst handles it)
+        if (!isContinuousBurstActive) {
+            isCaptureInProgress = false
+            listener.onReadyToResumePreview()
+        }
         
         val task = prepareCaptureTask(image, result, chars, formatString, wallTime)
         
@@ -207,8 +260,21 @@ class CaptureManager(
                     listener.onCaptureCompleted(uri)
                 }
 
-                if (formats.contains("JPG") || formats.contains("HEIF")) {
-                    executeCaptureTask(task, chars, result, formats)
+                // When Direct JPEG mode is active, skip demosaic-based JPG processing
+                // (the JPEG path in dispatchDirectJpegTask handles JPG output)
+                val jpegSource = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                val skipSoftwareJpg = jpegSource == "Direct" && formats.contains("JPG")
+                val needsHeif = formats.contains("HEIF")
+                
+                if ((formats.contains("JPG") && !skipSoftwareJpg) || needsHeif) {
+                    // When Direct mode is active, strip JPG from formats for demosaic
+                    // (only HEIF needs demosaic processing)
+                    val demosaicFormats = if (skipSoftwareJpg) {
+                        formats.filter { it != "JPG" }.toSet()
+                    } else {
+                        formats
+                    }
+                    executeCaptureTask(task, chars, result, demosaicFormats)
                 }
             } catch (e: Exception) {
                 FileLogger.e("CaptureManager", "Background task failed", e)
@@ -221,8 +287,152 @@ class CaptureManager(
         }
     }
 
+    /**
+     * Hardware direct JPEG output path: uses ISP-encoded JPEG from ImageFormat.JPEG ImageReader.
+     * Bypasses demosaic entirely. Applies crop (green frame) and watermark, then saves.
+     */
+    private fun dispatchDirectJpegTask(image: Image, result: TotalCaptureResult, chars: CameraCharacteristics, wallTime: Long) {
+        // In Direct mode, we only have JPEG images and format is always "JPG"
+        // This is already guaranteed by the mode toggle in MainActivity
+        val jpegSource = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+        if (jpegSource != "Direct") {
+            image.close()  // Not in Direct mode, JPEG not needed
+            return
+        }
+        
+        // Release shutter lock (skip during continuous burst — stopBurst handles it)
+        if (!isContinuousBurstActive) {
+            isCaptureInProgress = false
+            listener.onReadyToResumePreview()
+        }
+        
+        pendingTaskCount.incrementAndGet()
+        captureExecutor.submit {
+            try {
+                val format = image.format
+                var bitmap: Bitmap? = null
+                
+                if (format == android.graphics.ImageFormat.JPEG) {
+                    // Extract JPEG bytes from the Image
+                    val buffer = image.planes[0].buffer
+                    val jpegBytes = ByteArray(buffer.remaining())
+                    buffer.get(jpegBytes)
+                    
+                    val startTime = System.currentTimeMillis()
+                    Log.d("CaptureTimer", "[$wallTime] Direct JPEG path started, size=${jpegBytes.size} bytes")
+                    
+                    // Decode JPEG bytes to Bitmap for crop/watermark processing
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+                        ?: throw Exception("Failed to decode hardware JPEG")
+                    Log.d("CaptureTimer", "[$wallTime] JPEG decode finished in ${System.currentTimeMillis() - startTime}ms, size=${bitmap.width}x${bitmap.height}")
+                } else if (format == 0x36 || format == android.graphics.ImageFormat.YUV_420_888) {
+                    val startTime = System.currentTimeMillis()
+                    val formatName = if (format == 0x36) "P010 (10-bit)" else "YUV_420_888"
+                    Log.d("CaptureTimer", "[$wallTime] Direct YUV path started ($formatName)")
+                    
+                    bitmap = DemosaicEngine.yuvToBitmap(image)
+                    Log.d("CaptureTimer", "[$wallTime] YUV to Bitmap finished in ${System.currentTimeMillis() - startTime}ms")
+                } else {
+                    throw Exception("Unsupported Direct mode format: $format")
+                }
+
+                if (bitmap == null) throw Exception("Failed to obtain bitmap in Direct mode")
+                
+                // Apply crop (green frame) if configured
+                val cropRect = listener.getCurrentCropRect()
+                if (cropRect != null) {
+                    val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                    if (sensorSize != null) {
+                        val scaleX = bitmap.width.toFloat() / sensorSize.width()
+                        val scaleY = bitmap.height.toFloat() / sensorSize.height()
+                        val cropLeft = (cropRect.left * scaleX).toInt().coerceAtLeast(0)
+                        val cropTop = (cropRect.top * scaleY).toInt().coerceAtLeast(0)
+                        val cropRight = (cropRect.right * scaleX).toInt().coerceAtMost(bitmap.width)
+                        val cropBottom = (cropRect.bottom * scaleY).toInt().coerceAtMost(bitmap.height)
+                        val cropWidth = cropRight - cropLeft
+                        val cropHeight = cropBottom - cropTop
+                        
+                        if (cropWidth > 0 && cropHeight > 0 && (cropWidth != bitmap.width || cropHeight != bitmap.height)) {
+                            val croppedBitmap = Bitmap.createBitmap(bitmap, cropLeft, cropTop, cropWidth, cropHeight)
+                            if (croppedBitmap != bitmap) {
+                                bitmap.recycle()
+                                bitmap = croppedBitmap
+                            }
+                            Log.d("CaptureTimer", "[$wallTime] Crop applied: ${bitmap.width}x${bitmap.height}")
+                        }
+                    }
+                }
+                
+                // Apply rotation
+                val rotation = CaptureOrientationCalculator.captureRotation(
+                    sensorOrientation = listener.getSensorOrientation(),
+                    lensFacing = listener.getLensFacing(),
+                    deviceRotationDegrees = listener.getDeviceRotationDegrees(),
+                )
+                
+                // Decoded Bitmaps (from JPEG or YUV) are NOT automatically rotated.
+                // We must apply the rotation calculated based on sensor and device orientation.
+                val finalRotation = rotation.degrees
+
+                // Apply watermark if configured
+                val wmMode = preferenceManager.getString("wm_mode", "None")
+                val isDemosaicMode = preferenceManager.getBoolean("settings_algo_is_demosaic", true)
+                val savedAlgo = if (isDemosaicMode) preferenceManager.getString("algo_demosaic_choice", "Fast")
+                               else preferenceManager.getString("algo_simple_choice", "RGB通道")
+                val algoDisplayName = savedAlgo.split('：', ':')[0].trim()
+                val wmConfig = WatermarkProcessor.WatermarkConfig(
+                    type = wmMode,
+                    showTime = preferenceManager.getBoolean("wm_show_time", true),
+                    showParams = preferenceManager.getBoolean("wm_show_params", true),
+                    showAlgo = preferenceManager.getBoolean("wm_show_algo", true),
+                    showText = preferenceManager.getBoolean("wm_show_text", false),
+                    customText = preferenceManager.getString("wm_custom_text", "wCam"),
+                    algoName = algoDisplayName
+                )
+                
+                val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                val saveStart = System.currentTimeMillis()
+                val uri = captureProcessor.saveDirectJpeg(
+                    bitmap = bitmap,
+                    rotationDegrees = finalRotation,
+                    timestamp = wallTime,
+                    quality = listener.getImageQuality(),
+                    characteristics = chars,
+                    captureResult = result,
+                    location = listener.getLocation(),
+                    wmConfig = wmConfig,
+                    useNanoTime = isBurst
+                )
+                Log.d("CaptureTimer", "[$wallTime] Direct JPEG save finished in ${System.currentTimeMillis() - saveStart}ms")
+                Log.d("CaptureTimer", "[$wallTime] TOTAL direct JPEG time: ${System.currentTimeMillis() - wallTime}ms")
+                
+                listener.onCaptureCompleted(uri)
+                bitmap.recycle()
+            } catch (e: Exception) {
+                FileLogger.e("CaptureManager", "Direct JPEG task failed", e)
+                listener.onCaptureFailed("直出JPG处理失败: ${e.message}")
+            } finally {
+                image.close()
+                pendingTaskCount.decrementAndGet()
+            }
+        }
+    }
+
+
+
     private fun prepareCaptureTask(image: Image, result: TotalCaptureResult, chars: CameraCharacteristics, format: String, timestamp: Long): CaptureTask {
-        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
+        var iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
+        
+        // --- 核心修复：应用数字增益 (Post RAW Sensitivity Boost) ---
+        // 只有应用了此增益，照片亮度才能与 ISP 生成的预览流对齐
+        val boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
+        if (boost != 100) {
+            iso = (iso * (boost / 100f)).toInt()
+        }
+
         val lscStrength = config?.getFloat("lsc_strength", 1.30f) ?: 1.30f
         val currentLsc = lscStrength * (if (iso <= 100) 1.0f else if (iso >= 3200) 0.5f else 1.0f - ((iso - 100).toFloat() / 3100f * 0.5f))
         
@@ -288,6 +498,8 @@ class CaptureManager(
         try {
             val demosaicStart = System.currentTimeMillis()
             val useLinear = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear"
+            val useOis = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
+            val useFullDR = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited") == "Full"
 
             // 8-bit Bitmap for JPEG
             var bitmap8: Bitmap? = null
@@ -299,7 +511,9 @@ class CaptureManager(
                     task.metadata.bayerPattern, task.metadata.blackLevel, task.metadata.whiteLevel, task.metadata.lscStrength,
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = false,
-                    useLinear = useLinear
+                    useLinear = useLinear,
+                    useNRLab = useOis,
+                    useFullDynamicRange = useFullDR
                 )
             }
 
@@ -313,7 +527,9 @@ class CaptureManager(
                     task.metadata.bayerPattern, task.metadata.blackLevel, task.metadata.whiteLevel, task.metadata.lscStrength,
                     task.cropRect, task.rotationDegrees,
                     highBitDepth = true,
-                    useLinear = useLinear
+                    useLinear = useLinear,
+                    useNRLab = useOis,
+                    useFullDynamicRange = useFullDR
                 )
             }
             Log.d("CaptureTimer", "[$wallTime] Demosaic finished in ${System.currentTimeMillis() - demosaicStart}ms")
@@ -378,6 +594,8 @@ class CaptureManager(
     fun release() {
         pendingRawImages.values.forEach { it.close() }
         pendingRawImages.clear()
+        pendingJpegImages.values.forEach { it.close() }
+        pendingJpegImages.clear()
         pendingCaptureResults.clear()
         captureStartTimeMap.clear()
     }

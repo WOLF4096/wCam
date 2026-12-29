@@ -22,10 +22,15 @@ class CameraStreamMonitor(
         fun isCaptureInProgress(): Boolean
     }
 
+    @Volatile
     private var lastPreviewFrameTime = 0L
+
+    @Volatile
+    private var isRunning = false
 
     private val histogramTask = object : Runnable {
         override fun run() {
+            if (!isRunning) return
             val textureView = listener.getPreviewTexture()
             val sampleW = config.getInt("histogram_sample_width", 160)
             val sampleH = config.getInt("histogram_sample_height", 80)
@@ -55,6 +60,7 @@ class CameraStreamMonitor(
 
     private val freezeWatchdog = object : Runnable {
         override fun run() {
+            if (!isRunning) return
             val freezeThreshold = config.getLong("stream_freeze_threshold_ms", 2000L)
             if (lastPreviewFrameTime > 0 && !listener.isCaptureInProgress()) {
                 val diff = System.currentTimeMillis() - lastPreviewFrameTime
@@ -69,12 +75,23 @@ class CameraStreamMonitor(
     }
 
     fun start() {
+        if (isRunning) return
+        isRunning = true
+        lastPreviewFrameTime = 0L
         backgroundHandler.post(histogramTask)
         backgroundHandler.post(freezeWatchdog)
     }
 
+    fun stop() {
+        isRunning = false
+        backgroundHandler.removeCallbacks(histogramTask)
+        backgroundHandler.removeCallbacks(freezeWatchdog)
+    }
+
     fun notifyFrameReceived() {
-        lastPreviewFrameTime = System.currentTimeMillis()
+        if (isRunning) {
+            lastPreviewFrameTime = System.currentTimeMillis()
+        }
     }
 
     private external fun nativeCalculateHistogram(

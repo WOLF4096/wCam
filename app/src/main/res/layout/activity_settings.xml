@@ -134,6 +134,111 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/layout_chroma_subsampling"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="色度采样"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:minWidth="60dp" />
+                    <TextView
+                        android:id="@+id/seg_ss_444"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="444"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginEnd="4dp"
+                        android:clickable="true" />
+                    <TextView
+                        android:id="@+id/seg_ss_422"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="422"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginHorizontal="4dp"
+                        android:clickable="true" />
+                    <TextView
+                        android:id="@+id/seg_ss_420"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/sl_settings_chip"
+                        android:text="420"
+                        android:textColor="@color/sl_settings_chip_text"
+                        android:gravity="center"
+                        android:paddingVertical="8dp"
+                        android:layout_marginStart="4dp"
+                        android:clickable="true" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_chroma_denoise"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="色域降噪"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:minWidth="60dp" />
+                    <SeekBar
+                        android:id="@+id/seekbar_denoise"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="10" />
+                    <TextView
+                        android:id="@+id/tv_denoise_val"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="10"
+                        android:textColor="@color/settings_primary"
+                        android:textSize="14sp"
+                        android:minWidth="40dp"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_direct_jpeg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="10dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="相机直出JPG (跳过解拜耳)"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_direct_jpeg"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:thumbTint="@color/white"
+                        android:trackTint="@drawable/sl_switch_track" />
+                </LinearLayout>
+                <LinearLayout
                     android:id="@+id/layout_location"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -154,6 +259,28 @@
                         android:thumbTint="@color/white"
                         android:trackTint="@drawable/sl_switch_track" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_ois"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="10dp">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="光学防抖"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp" />
+                    <Switch
+                        android:id="@+id/switch_ois"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:thumbTint="@color/white"
+                        android:trackTint="@drawable/sl_switch_track" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 2. Algorithm Card -->
@@ -165,6 +292,13 @@
                 android:orientation="vertical"
                 android:padding="14dp"
                 android:layout_marginBottom="12dp">
+
+                <LinearLayout
+                    android:id="@+id/layout_algo_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -276,6 +410,51 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="12dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="动态范围"
+                        android:textColor="@color/settings_text_main"
+                        android:textSize="13sp"
+                        android:layout_marginBottom="10dp" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/seg_dr_limited"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/sl_settings_chip"
+                            android:text="有限"
+                            android:textColor="@color/sl_settings_chip_text"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:layout_marginEnd="4dp"
+                            android:clickable="true" />
+                        <TextView
+                            android:id="@+id/seg_dr_full"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/sl_settings_chip"
+                            android:text="全部"
+                            android:textColor="@color/sl_settings_chip_text"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:layout_marginStart="4dp"
+                            android:clickable="true" />
+                    </LinearLayout>
+                </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_histogram"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"

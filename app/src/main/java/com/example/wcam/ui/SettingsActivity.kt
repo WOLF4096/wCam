@@ -1,4 +1,4 @@
-package com.example.wcam.ui
+﻿package com.example.wcam.ui
 
 import android.content.Context
 import android.graphics.ImageFormat
@@ -60,6 +60,21 @@ class SettingsActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        // Chroma Subsampling
+        binding.segSs444.setOnClickListener { saveSubsampling("444") }
+        binding.segSs422.setOnClickListener { saveSubsampling("422") }
+        binding.segSs420.setOnClickListener { saveSubsampling("420") }
+
+        // Chroma Noise Reduction (色域降噪)
+        binding.seekbarDenoise.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                binding.tvDenoiseVal.text = progress.toString()
+                if (fromUser) preferenceManager.saveInt(PreferenceManager.KEY_CHROMA_DENOISE, progress)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
         // Location Switch
         binding.switchLocation.setOnCheckedChangeListener { _, isChecked ->
             preferenceManager.saveBoolean("save_location", isChecked)
@@ -84,9 +99,35 @@ class SettingsActivity : AppCompatActivity() {
             preferenceManager.saveBoolean(PreferenceManager.KEY_HISTOGRAM_VISIBLE, isChecked)
         }
 
+        // Direct JPEG Switch
+        binding.switchDirectJpeg.setOnCheckedChangeListener { _, isChecked ->
+            val mode = if (isChecked) "Direct" else "Demosaic"
+            preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, mode)
+            if (isChecked) {
+                // ISP direct JPEG can only output JPG; drop RAW/HEIF selection.
+                preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                binding.chipRaw.isSelected = false
+                binding.chipJpg.isSelected = true
+                binding.chipHeif.isSelected = false
+            }
+            
+            // Refresh visibility when switching direct mode
+            val formatString = preferenceManager.getString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+            updateVisibilityByFormats(formatString.split(",").toSet())
+        }
+
         // Encoding Mode
         binding.segEncodingLinear.setOnClickListener { saveEncodingMode("Linear") }
         binding.segEncodingGamma.setOnClickListener { saveEncodingMode("Gamma") }
+
+        // Dynamic Range
+        binding.segDrLimited.setOnClickListener { saveDynamicRange("Limited") }
+        binding.segDrFull.setOnClickListener { saveDynamicRange("Full") }
+
+        // OIS Switch
+        binding.switchOis.setOnCheckedChangeListener { _, isChecked ->
+            preferenceManager.saveBoolean(PreferenceManager.KEY_OIS_ENABLED, isChecked)
+        }
 
         // Watermark
         binding.segWmNone.setOnClickListener { selectWmMode("None") }
@@ -327,6 +368,7 @@ class SettingsActivity : AppCompatActivity() {
         chip.setOnClickListener {
             val formatString = preferenceManager.getString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
             val formats = formatString.split(",").filter { it.isNotEmpty() }.toMutableSet()
+            var added = false
             if (chip.isSelected) {
                 if (formats.size > 1) { // Keep at least one
                     formats.remove(formatName)
@@ -335,9 +377,22 @@ class SettingsActivity : AppCompatActivity() {
             } else {
                 formats.add(formatName)
                 chip.isSelected = true
+                added = true
             }
             val newFormatString = formats.joinToString(",")
             preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, newFormatString)
+
+            // RAW / HEIF need the demosaic pipeline; leave ISP-direct / burst modes automatically.
+            if (added && (formatName == "RAW" || formatName == "HEIF")) {
+                val wasDirect = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+                val wasBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                if (wasDirect || wasBurst) {
+                    preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                    preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                    preferenceManager.saveInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+                    if (wasDirect) binding.switchDirectJpeg.isChecked = false
+                }
+            }
             updateVisibilityByFormats(formats)
         }
     }
@@ -355,6 +410,16 @@ class SettingsActivity : AppCompatActivity() {
         val quality = preferenceManager.getInt(PreferenceManager.KEY_IMAGE_QUALITY, 95)
         binding.seekbarQuality.progress = quality
         binding.tvQualityVal.text = "${quality}%"
+
+        // Load Chroma Subsampling (default 444) & Chroma Denoise (0..100, default 10)
+        updateSubsamplingUI(preferenceManager.getString(PreferenceManager.KEY_CHROMA_SUBSAMPLING, "444"))
+        val denoise = preferenceManager.getInt(PreferenceManager.KEY_CHROMA_DENOISE, 10).coerceIn(0, 100)
+        binding.seekbarDenoise.progress = denoise
+        binding.tvDenoiseVal.text = denoise.toString()
+
+        // Load JPEG Source Mode
+        val jpegSource = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+        binding.switchDirectJpeg.isChecked = jpegSource == "Direct"
 
         // Location
         binding.switchLocation.isChecked = preferenceManager.getBoolean("save_location", true)
@@ -374,6 +439,12 @@ class SettingsActivity : AppCompatActivity() {
 
         val encodingMode = preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma")
         updateEncodingModeUI(encodingMode)
+
+        val dynamicRange = preferenceManager.getString(PreferenceManager.KEY_DYNAMIC_RANGE, "Limited")
+        updateDynamicRangeUI(dynamicRange)
+
+        // OIS
+        binding.switchOis.isChecked = preferenceManager.getBoolean(PreferenceManager.KEY_OIS_ENABLED, true)
 
         // Watermark
         selectWmMode(preferenceManager.getString("wm_mode", "None"))
@@ -449,6 +520,16 @@ class SettingsActivity : AppCompatActivity() {
         binding.segEncodingGamma.isSelected = (mode == "Gamma")
     }
 
+    private fun saveDynamicRange(mode: String) {
+        preferenceManager.saveString(PreferenceManager.KEY_DYNAMIC_RANGE, mode)
+        updateDynamicRangeUI(mode)
+    }
+
+    private fun updateDynamicRangeUI(mode: String) {
+        binding.segDrLimited.isSelected = (mode == "Limited")
+        binding.segDrFull.isSelected = (mode == "Full")
+    }
+
     private fun selectAlgoInGrid(grid: GridLayout, name: String) {
         for (i in 0 until grid.childCount) {
             val child = grid.getChildAt(i) as? TextView
@@ -481,14 +562,55 @@ class SettingsActivity : AppCompatActivity() {
         return newState
     }
 
+    private fun saveSubsampling(mode: String) {
+        preferenceManager.saveString(PreferenceManager.KEY_CHROMA_SUBSAMPLING, mode)
+        updateSubsamplingUI(mode)
+    }
+
+    private fun updateSubsamplingUI(mode: String) {
+        binding.segSs444.isSelected = mode == "444"
+        binding.segSs422.isSelected = mode == "422"
+        binding.segSs420.isSelected = mode == "420"
+    }
+
     private fun updateVisibilityByFormats(formats: Set<String>) {
-        val hasJpgOrHeif = formats.contains("JPG") || formats.contains("HEIF")
+        val hasJpg = formats.contains("JPG")
+        val hasJpgOrHeif = hasJpg || formats.contains("HEIF")
+        val isDirectMode = preferenceManager.getString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic") == "Direct"
+        val isBurst = preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+        val currentMode = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+        
         binding.layoutImageQuality.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
+        binding.layoutChromaSubsampling.visibility = if (hasJpg) View.VISIBLE else View.GONE
+        binding.layoutChromaDenoise.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
         binding.layoutLocation.visibility = if (hasJpgOrHeif) View.VISIBLE else View.GONE
+        binding.layoutDirectJpeg.visibility = if (hasJpg && !isDirectMode && !isBurst) View.VISIBLE else View.GONE
+        
+        // Show OIS switch for RAW, Direct mode, or when in RAW/Direct modes (0/1)
+        val showOis = formats.contains("RAW") || isDirectMode || currentMode == 0 || currentMode == 1
+        binding.layoutOis.visibility = if (showOis) View.VISIBLE else View.GONE
+
+        // Format chips stay selectable; choosing RAW/HEIF while in Direct/Burst mode
+        // automatically leaves that mode (see setupFormatChip).
+        binding.chipRaw.isEnabled = true; binding.chipRaw.alpha = 1.0f
+        binding.chipJpg.isEnabled = true; binding.chipJpg.alpha = 1.0f
+        binding.chipHeif.isEnabled = true; binding.chipHeif.alpha = 1.0f
 
         val isRawOnly = formats.size == 1 && formats.contains("RAW")
-        binding.cardAlgo.visibility = if (isRawOnly) View.GONE else View.VISIBLE
-        binding.cardWatermark.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+        if (isBurst) {
+            binding.layoutAlgoContent.visibility = View.GONE
+            binding.cardAlgo.visibility = View.VISIBLE
+            binding.cardWatermark.visibility = View.VISIBLE
+        } else if (isDirectMode) {
+            binding.layoutAlgoContent.visibility = View.GONE
+            binding.cardAlgo.visibility = View.VISIBLE
+            binding.cardWatermark.visibility = View.VISIBLE
+        } else {
+            binding.layoutAlgoContent.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+            // Card remains visible if algo content is shown OR OIS is shown
+            binding.cardAlgo.visibility = if (binding.layoutAlgoContent.visibility == View.VISIBLE || showOis) View.VISIBLE else View.GONE
+            binding.cardWatermark.visibility = if (isRawOnly) View.GONE else View.VISIBLE
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

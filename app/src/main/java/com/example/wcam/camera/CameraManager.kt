@@ -26,6 +26,7 @@ class CameraManager(
         fun onCameraDisconnected()
         fun onCameraError(error: Int)
         fun onRawImageAvailable(image: Image)
+        fun onJpegImageAvailable(image: Image)
     }
 
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as AndroidCameraManager
@@ -34,13 +35,18 @@ class CameraManager(
     var rawImageReader: ImageReader? = null
         private set
 
+    var jpegImageReader: ImageReader? = null
+        private set
+
     @SuppressLint("MissingPermission")
     fun openCamera(logicalId: String, backgroundHandler: Handler) {
         try {
             Log.d("PerfLog", "manager.openCamera start for $logicalId")
             manager.openCamera(logicalId, stateCallback, backgroundHandler)
-        } catch (e: CameraAccessException) {
-            FileLogger.e("CameraManager", "Failed to open camera", e)
+        } catch (e: Exception) {
+            // Some devices (e.g. vivo) throw IllegalArgumentException when the camera
+            // service is still tearing down a previous session. Never let that kill the app.
+            FileLogger.e("CameraManager", "Failed to open camera $logicalId", e)
         }
     }
 
@@ -53,6 +59,8 @@ class CameraManager(
     fun releaseReaders() {
         rawImageReader?.close()
         rawImageReader = null
+        jpegImageReader?.close()
+        jpegImageReader = null
     }
 
     private val stateCallback = object : CameraDevice.StateCallback() {
@@ -75,27 +83,59 @@ class CameraManager(
         }
     }
 
-    fun configureImageReaders(characteristics: CameraCharacteristics, backgroundHandler: Handler): Boolean {
+    fun configureImageReaders(characteristics: CameraCharacteristics, backgroundHandler: Handler, isDirectJpegMode: Boolean = false, isBurstMode: Boolean = false): Boolean {
         val streamMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return false
         
-        val largestRawSize = streamMap.getOutputSizes(ImageFormat.RAW_SENSOR)
-            ?.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        
+        val largestRawSize = streamMap.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height.toLong() }
         val rawWidth = largestRawSize?.width ?: 4080
         val rawHeight = largestRawSize?.height ?: 3072
+        val burstFormat = if (isBurstMode) "RAW" else "" // placeholder, caller overrides via skip mechanism
 
-        if (rawImageReader == null || rawImageReader!!.width != rawWidth || rawImageReader!!.height != rawHeight) {
-            rawImageReader?.close()
-            // High-capacity buffer for burst capture: 30 images (~750MB for 12.5MP)
-            rawImageReader = ImageReader.newInstance(rawWidth, rawHeight, ImageFormat.RAW_SENSOR, 30)
+        // JPEG/YUV ImageReader (skip if RAW-only burst)
+        val jpegSizes = streamMap.getOutputSizes(ImageFormat.JPEG)
+        val largestJpegSize = jpegSizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val jpegWidth = largestJpegSize?.width ?: rawWidth
+        val jpegHeight = largestJpegSize?.height ?: rawHeight
+        val jpegMax = if (isBurstMode) 30 else 8
+
+        val targetFormat = if (isDirectJpegMode) {
+            // Check if YCBCR_P010 (0x36) is supported
+            val yuvSizes = streamMap.getOutputSizes(0x36)
+            if (yuvSizes != null && yuvSizes.any { it.width == jpegWidth && it.height == jpegHeight }) {
+                Log.d("CameraManager", "Direct mode: Using YCBCR_P010 (10-bit YUV)")
+                0x36
+            } else {
+                Log.d("CameraManager", "Direct mode: YCBCR_P010 not found, falling back to YUV_420_888")
+                ImageFormat.YUV_420_888
+            }
+        } else {
+            ImageFormat.JPEG
         }
-        
-        rawImageReader?.setOnImageAvailableListener({ reader ->
-            val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
-            listener.onRawImageAvailable(image)
+
+        if (jpegImageReader == null || jpegImageReader!!.width != jpegWidth || jpegImageReader!!.height != jpegHeight || jpegImageReader!!.imageFormat != targetFormat) {
+            jpegImageReader?.close()
+            jpegImageReader = ImageReader.newInstance(jpegWidth, jpegHeight, targetFormat, jpegMax)
+        }
+        jpegImageReader?.setOnImageAvailableListener({ reader ->
+            try { reader.acquireNextImage()?.let { listener.onJpegImageAvailable(it) } }
+            catch (e: IllegalStateException) { Log.w("CameraManager", "JPEG buffer full") }
         }, backgroundHandler)
 
+        // RAW ImageReader
+        if (!isDirectJpegMode) {
+            val rawMax = if (isBurstMode) 60 else 30
+            if (rawImageReader == null || rawImageReader!!.width != rawWidth || rawImageReader!!.height != rawHeight) {
+                rawImageReader?.close()
+                rawImageReader = ImageReader.newInstance(rawWidth, rawHeight, ImageFormat.RAW_SENSOR, rawMax)
+            }
+            rawImageReader?.setOnImageAvailableListener({ reader ->
+                try { reader.acquireNextImage()?.let { listener.onRawImageAvailable(it) } }
+                catch (e: IllegalStateException) { Log.w("CameraManager", "RAW buffer full") }
+            }, backgroundHandler)
+        } else {
+            rawImageReader?.close(); rawImageReader = null
+        }
         return true
     }
 }

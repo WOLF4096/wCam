@@ -34,8 +34,42 @@ object DemosaicEngine {
         cropHeight: Int,
         rotation: Int,
         highBitDepth: Boolean,
-        useLinear: Boolean
+        useLinear: Boolean,
+        useNRLab: Boolean,
+        useFullDynamicRange: Boolean
     )
+
+    private external fun nativeYuvToBitmap(
+        yBuffer: ByteBuffer, yStride: Int,
+        uBuffer: ByteBuffer, uStride: Int,
+        vBuffer: ByteBuffer, vStride: Int,
+        width: Int, height: Int, format: Int,
+        outputBuffer: ByteBuffer
+    )
+
+    private external fun nativeEncodeJpeg(
+        pixels: IntArray, width: Int, height: Int,
+        quality: Int, subsampling: Int, denoise: Int
+    ): ByteArray?
+
+    /**
+     * Encode an ARGB_8888 bitmap as baseline JPEG with explicit chroma subsampling.
+     * subsampling: "444" (default), "422", "420".
+     * denoise: 0..100 chroma noise reduction strength.
+     */
+    fun encodeJpeg(bitmap: Bitmap, quality: Int, subsampling: String, denoise: Int): ByteArray? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val ss = when (subsampling) {
+            "420" -> 2
+            "422" -> 1
+            else -> 0
+        }
+        return nativeEncodeJpeg(pixels, w, h, quality.coerceIn(1, 100), ss, denoise.coerceIn(0, 100))
+    }
 
     fun processFromBuffer(
         buffer: ByteBuffer,
@@ -55,7 +89,9 @@ object DemosaicEngine {
         cropRect: android.graphics.Rect? = null,
         rotation: Int = 0,
         highBitDepth: Boolean = false,
-        useLinear: Boolean = false
+        useLinear: Boolean = false,
+        useNRLab: Boolean = false,
+        useFullDynamicRange: Boolean = false
     ): Bitmap {
         val cRect = cropRect ?: android.graphics.Rect(0, 0, width, height)
         val left = (cRect.left.coerceIn(0, width - 2) / 2) * 2
@@ -99,7 +135,7 @@ object DemosaicEngine {
                 bayerPattern, blackLevel, whiteLevel,
                 lscStrength,
                 left, top, rawCropW, rawCropH, rotation,
-                highBitDepth, useLinear
+                highBitDepth, useLinear, useNRLab, useFullDynamicRange
             )
             outputBuffer.rewind()
             bitmap.copyPixelsFromBuffer(outputBuffer)
@@ -108,6 +144,27 @@ object DemosaicEngine {
             throw e
         }
         
+        return bitmap
+    }
+
+    fun yuvToBitmap(image: Image): Bitmap {
+        val width = image.width
+        val height = image.height
+        val format = image.format
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val outputBuffer = ByteBuffer.allocateDirect(width * height * 4)
+        outputBuffer.order(java.nio.ByteOrder.nativeOrder())
+
+        val planes = image.planes
+        nativeYuvToBitmap(
+            planes[0].buffer, planes[0].rowStride,
+            planes[1].buffer, planes[1].rowStride,
+            planes[2].buffer, planes[2].rowStride,
+            width, height, format,
+            outputBuffer
+        )
+        outputBuffer.rewind()
+        bitmap.copyPixelsFromBuffer(outputBuffer)
         return bitmap
     }
 }

@@ -61,10 +61,18 @@ class MainActivity : AppCompatActivity(),
     private lateinit var manualParamController: ManualParamController
     private lateinit var overlayController: OverlayController
     private lateinit var streamMonitor: CameraStreamMonitor
+    private var streamRecoverPending = false
+    private val streamRecoverRunnable = Runnable {
+        streamRecoverPending = false
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            openCamera()
+        }
+    }
     private lateinit var gestureManager: GestureManager
     private lateinit var lensController: LensController
     private lateinit var aspectController: AspectRatioController
     private lateinit var galleryController: GalleryController
+    private var previewGlRenderer: PreviewGlRenderer? = null
 
     private var locationManager: LocationManager? = null
     private var lastLocation: Location? = null
@@ -97,8 +105,8 @@ class MainActivity : AppCompatActivity(),
 
     private val cameraModes = listOf(
         "RAW拍摄",
-        "JPG直出\n(开发中)",
-        "高速连拍\n(开发中)",
+        "JPG直出",
+        "高速连拍",
         "RAW录制\n(开发中)",
         "视频录制\n(开发中)",
         "高速视频\n(开发中)"
@@ -198,9 +206,12 @@ class MainActivity : AppCompatActivity(),
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
         if (permissions.all { it.value }) {
+            // initApp() already starts the camera and handleOnResume() binds the preview surface.
+            // Calling openCamera() here as well caused a duplicate open → session race crash.
             initApp()
-            if (binding.cameraPreview.isAvailable) openCamera()
-            else binding.cameraPreview.surfaceTextureListener = surfaceTextureListener
+            if (!binding.cameraPreview.isAvailable) {
+                binding.cameraPreview.surfaceTextureListener = surfaceTextureListener
+            }
         } else {
             showToast(getString(R.string.toast_camera_permission_required))
             finish()
@@ -317,23 +328,57 @@ class MainActivity : AppCompatActivity(),
 
         when (index) {
             0 -> { // RAW拍摄
+                preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
                 if (!viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(true)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
-                    coordinator.closeCamera(); openCamera()
                 }
+                // Always reopen to reconfigure ImageReaders when switching modes
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
             }
             4 -> { // 视频录制
                 if (viewModel.isPhotoMode.value) {
                     viewModel.setPhotoMode(false)
                     preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, false)
+                    
+                    // Update GL Renderer for mode change
+                    previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                    
                     coordinator.closeCamera(); openCamera()
                 }
             }
-            else -> {
-                // Placeholder
+            1 -> { // JPG直出
+                preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Direct")
+                preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, false)
+                if (!viewModel.isPhotoMode.value) {
+                    viewModel.setPhotoMode(true)
+                    preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
+                }
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
+            }
+            2 -> { // 高速连拍
+                val burstFormat = preferenceManager.getString(PreferenceManager.KEY_BURST_FORMAT, "JPG")
+                preferenceManager.saveBoolean(PreferenceManager.KEY_BURST_ENABLED, true)
+                if (burstFormat == "RAW") {
+                    preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Demosaic")
+                    preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "RAW")
+                } else {
+                    preferenceManager.saveString(PreferenceManager.KEY_JPEG_SOURCE, "Direct")
+                    preferenceManager.saveString(PreferenceManager.KEY_OUTPUT_FORMAT, "JPG")
+                }
+                if (!viewModel.isPhotoMode.value) {
+                    viewModel.setPhotoMode(true)
+                    preferenceManager.saveBoolean(PreferenceManager.KEY_IS_PHOTO_MODE, true)
+                }
+                previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+                coordinator.closeCamera(); openCamera()
             }
         }
+        preferenceManager.saveInt(PreferenceManager.KEY_CURRENT_MODE, index)
         currentModeIndex = index
     }
 
@@ -369,8 +414,12 @@ class MainActivity : AppCompatActivity(),
         // 关键修复：返回时重新加载设置，确保获取到最新的镜头 ID 和模式
         loadSettings()
         
+        // Update GL Renderer for potential mode changes
+        previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+        
         coordinator.start() 
         startLocationUpdates()
+        if (this::streamMonitor.isInitialized) streamMonitor.stop()
         streamMonitor = CameraStreamMonitor(coordinator.getBackgroundHandler() ?: android.os.Handler(android.os.Looper.getMainLooper()), config, this)
         streamMonitor.start()
         deviceOrientationTracker.enable()
@@ -407,6 +456,9 @@ class MainActivity : AppCompatActivity(),
     private fun handleOnPause() {
         deviceOrientationTracker.disable()
         stopLocationUpdates()
+        if (this::streamMonitor.isInitialized) streamMonitor.stop()
+        android.os.Handler(mainLooper).removeCallbacks(streamRecoverRunnable)
+        streamRecoverPending = false
         coordinator.stop()
     }
 
@@ -456,11 +508,30 @@ class MainActivity : AppCompatActivity(),
 
     private fun setupListeners() {
         // 强约束核心：监听预览框的任何尺寸变化（如返回、旋转、约束更新）
-        binding.cameraPreview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        binding.cameraPreview.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            // Fix: sync GL viewport when TextureView layout changes
+            if (v.width > 0 && v.height > 0) {
+                previewGlRenderer?.updateSurfaceSize(v.width, v.height)
+            }
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
 
-        binding.bottomActionBar.btnShutter.setOnClickListener { coordinator.capturePhoto() }
+        // Burst: hold to start, release to stop. Non-burst: single tap
+        var isShutterHeld = false
+        binding.bottomActionBar.btnShutter.setOnTouchListener { _, event ->
+            if (preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)) {
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { isShutterHeld = true; coordinator.startBurst(); true }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (isShutterHeld) { isShutterHeld = false; coordinator.stopBurst() }; true
+                    }
+                    else -> true
+                }
+            } else false
+        }
+        binding.bottomActionBar.btnShutter.setOnClickListener {
+            if (!preferenceManager.getBoolean(PreferenceManager.KEY_BURST_ENABLED, false)) coordinator.capturePhoto()
+        }
         binding.bottomActionBar.btnModePanel.setOnClickListener { 
             uiController.showModePanel(it, cameraModes, currentModeIndex)
         }
@@ -504,8 +575,9 @@ class MainActivity : AppCompatActivity(),
         aspectController.setInitialCropScale(zoomScale)
         aspectController.setRatio(cropRatio)
         
-        // Initial mode index
-        currentModeIndex = if (viewModel.isPhotoMode.value) 0 else 4
+        // Initial mode index (restore from preference)
+        currentModeIndex = preferenceManager.getInt(PreferenceManager.KEY_CURRENT_MODE, 0)
+            .coerceIn(0, cameraModes.size - 1)
         binding.bottomActionBar.btnModePanel.text = cameraModes[currentModeIndex]
         
         lensController.refreshUi(currentLogicalCameraId, currentPhysicalCameraId)
@@ -606,14 +678,20 @@ class MainActivity : AppCompatActivity(),
         return (0 until steps).map { Math.exp(logMin + it * delta) }
     }
 
+    // Debounce guard for configureTransform to prevent race-condition flicker
+    private var pendingTransformRunnable: Runnable? = null
+
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val view = binding.cameraPreview
+        // Cancel any previously pending transform to prevent rapid-fire post() accumulation
+        pendingTransformRunnable?.let { view.removeCallbacks(it) }
+        
         // 关键：通过 post 确保在 ConstraintLayout 彻底完成布局 pass 后再取值
-        view.post {
+        val runnable = Runnable {
             val viewW = view.width.toFloat()
             val viewH = view.height.toFloat()
             
-            if (viewW <= 0f || viewH <= 0f) return@post
+            if (viewW <= 0f || viewH <= 0f) return@Runnable
 
             // 强约束：清除所有基础缩放，回归 Matrix 纯净态
             view.scaleX = 1.0f
@@ -653,6 +731,8 @@ class MainActivity : AppCompatActivity(),
             
             Log.d("VideoStreamDebug", "Matrix Enforced on Post: View(${viewW.toInt()}x${viewH.toInt()}) vs Stream(${viewWidth}x${viewHeight}), Scale(${scaleX}, ${scaleY})")
         }
+        pendingTransformRunnable = runnable
+        view.post(runnable)
     }
 
     private fun setupParamGestures() { refreshParamViews(viewModel.photoParamState.value) }
@@ -686,6 +766,8 @@ class MainActivity : AppCompatActivity(),
     }
     override fun onTimerPanelDismissed() {
         updateTimerButtonHighlight()
+        // Check if encoding mode changed and update renderer
+        previewGlRenderer?.setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
     }
     override fun onGridToggle() { viewModel.setGridVisible(!viewModel.isGridVisible.value); preferenceManager.saveBoolean(PreferenceManager.KEY_GRID_VISIBLE, viewModel.isGridVisible.value) }
     override fun onResolutionClick(view: View) { if (viewModel.isPhotoMode.value) aspectController.showPhotoRatioPopup(view) else showVideoParamsPopup(view) }
@@ -786,6 +868,9 @@ class MainActivity : AppCompatActivity(),
     }
     override fun onError(message: String) { showToast(message) }
     override fun getPreviewTexture(): TextureView = binding.cameraPreview
+    override fun getPreviewSurfaceTexture(): SurfaceTexture? {
+        return previewGlRenderer?.getCameraSurfaceTexture() ?: binding.cameraPreview.surfaceTexture
+    }
     override fun getCountdownTextView(): TextView? = binding.tvCountdownOverlay
 
     // State getters for Coordinator
@@ -797,7 +882,15 @@ class MainActivity : AppCompatActivity(),
     override fun getCameraCapabilities(): CameraCapabilities = cameraCapabilities
     override fun getLocation(): Location? = lastLocation
 
-    override fun onStreamFrozen() { runOnUiThread { coordinator.closeCamera(); android.os.Handler(mainLooper).postDelayed({ openCamera() }, 500) } }
+    override fun onStreamFrozen() {
+        runOnUiThread {
+            if (streamRecoverPending) return@runOnUiThread
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@runOnUiThread
+            streamRecoverPending = true
+            coordinator.closeCamera()
+            android.os.Handler(mainLooper).postDelayed(streamRecoverRunnable, 500)
+        }
+    }
     override fun onHistogramUpdate(r: IntArray, g: IntArray, b: IntArray) { overlayController.updateHistogram(r, g, b) }
     override fun isHistogramVisible(): Boolean = viewModel.isHistogramVisible.value
     override fun isCaptureInProgress(): Boolean = coordinator.isCaptureInProgress()
@@ -1008,14 +1101,25 @@ class MainActivity : AppCompatActivity(),
     private val surfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { 
             Log.d("PerfLog", "onSurfaceTextureAvailable")
+            
+            // Initialize GL Renderer to intercept and process preview stream
+            previewGlRenderer = PreviewGlRenderer().apply {
+                init(android.view.Surface(t), w, h)
+                setLinear(preferenceManager.getString(PreferenceManager.KEY_ENCODING_MODE, "Gamma") == "Linear")
+            }
+            
             coordinator.createPreviewSession() 
         }
         override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
-            // FIX: DO NOT pass w, h (View size) as Stream size.
-            // Use last known stream size to re-calculate transform.
+            // Fix: update GL renderer viewport when surface size changes (prevents random stretching)
+            previewGlRenderer?.updateSurfaceSize(w, h)
             lastStreamSize?.let { configureTransform(it.width, it.height) }
         }
-        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean = true
+        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+            previewGlRenderer?.release()
+            previewGlRenderer = null
+            return true
+        }
         override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
     }
 
